@@ -12,9 +12,7 @@ const connectDB = async () => {
     console.log('[Database] Connecting to MongoDB Atlas Cloud Cluster...');
     
     const conn = await mongoose.connect(mongoURI, {
-      serverSelectionTimeoutMS: 5000,
-      tls: true,
-      tlsAllowInvalidCertificates: true
+      serverSelectionTimeoutMS: 8000
     });
 
     console.log(`[Database] MongoDB Connected Successfully: ${conn.connection.host}`);
