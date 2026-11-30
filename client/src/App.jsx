@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 
 // Lightweight SVG Icons
 const Icons = {
@@ -125,9 +125,15 @@ function DonutChart({ segments, totalText, totalLabel }) {
   const strokeWidth = 14
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
-  
-  let accumulatedPercent = 0
-  
+
+  const computedSegments = segments.reduce((acc, seg) => {
+    const startPct = acc.length > 0 ? acc[acc.length - 1].endPct : 0
+    const dash = (seg.pct / 100) * circumference
+    const gap = circumference - dash
+    const offset = circumference * 0.25 - (startPct / 100) * circumference
+    return [...acc, { ...seg, dash, gap, offset, endPct: startPct + seg.pct }]
+  }, [])
+
   return (
     <div className="donut-svg-wrap">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
@@ -139,28 +145,21 @@ function DonutChart({ segments, totalText, totalLabel }) {
           stroke="#f1f5f9"
           strokeWidth={strokeWidth}
         />
-        {segments.map((seg, i) => {
-          const dash = (seg.pct / 100) * circumference
-          const gap = circumference - dash
-          const offset = circumference * 0.25 - (accumulatedPercent / 100) * circumference
-          accumulatedPercent += seg.pct
-          
-          return (
-            <circle
-              key={i}
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke={seg.color}
-              strokeWidth={strokeWidth}
-              strokeDasharray={`${dash} ${gap}`}
-              strokeDashoffset={offset}
-              strokeLinecap="round"
-              style={{ transition: 'all 0.6s ease' }}
-            />
-          )
-        })}
+        {computedSegments.map((seg, i) => (
+          <circle
+            key={i}
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={seg.color}
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${seg.dash} ${seg.gap}`}
+            strokeDashoffset={seg.offset}
+            strokeLinecap="round"
+            style={{ transition: 'all 0.6s ease' }}
+          />
+        ))}
       </svg>
       <div className="donut-center-text">
         <div className="donut-center-val">{totalText}</div>
@@ -174,11 +173,22 @@ export default function App() {
   const [role, setRole] = useState('hr') // 'hr' | 'candidate' | 'institution'
   const [activeNav, setActiveNav] = useState('Dashboard')
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedRange, setSelectedRange] = useState('Oct 1, 2026 - Oct 31, 2026')
+  const selectedRange = 'Oct 1, 2026 - Oct 31, 2026'
   const [alertMsg, setAlertMsg] = useState('')
+  const toastTimerRef = useRef(null)
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem('tp_theme') || 'light'
   })
+
+  useEffect(() => {
+    return () => clearTimeout(toastTimerRef.current)
+  }, [])
+
+  const triggerAction = (msg) => {
+    setAlertMsg(msg)
+    clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setAlertMsg(''), 3000)
+  }
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
