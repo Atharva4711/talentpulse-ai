@@ -1,0 +1,280 @@
+/**
+ * TalentPulse AI — Unified REST API Client & Live/Fallback Hydrator
+ * Matches backend endpoints in `server/server.js` with resilient fallback to `fallbackData.js`.
+ */
+
+import {
+  FALLBACK_CANDIDATES,
+  FALLBACK_EVALUATIONS,
+  FALLBACK_HEALTH,
+  FALLBACK_LETTERS,
+  FALLBACK_OPENINGS
+} from '../data/fallbackData.js';
+
+const BASE_URL = '/api';
+const DEFAULT_TIMEOUT_MS = 5000;
+
+export class ApiError extends Error {
+  constructor(message, status = 0, data = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
+function buildQuery(filters = {}) {
+  if (!filters || typeof filters !== 'object') return '';
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== null && value !== '') {
+      params.set(key, String(value));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+function unwrapData(payload) {
+  if (payload && typeof payload === 'object' && 'data' in payload) {
+    return payload.data;
+  }
+  return payload;
+}
+
+function unwrapArray(payload) {
+  const data = unwrapData(payload);
+  return Array.isArray(data) ? data : [];
+}
+
+async function request(path, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const headers = {
+    Accept: 'application/json',
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.headers || {})
+  };
+
+  try {
+    const response = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      headers,
+      signal: controller.signal
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const rawText = await response.text();
+    let parsed = null;
+
+    if (rawText) {
+      if (!contentType.includes('application/json') && rawText.trimStart().startsWith('<')) {
+        throw new ApiError('Received non-JSON HTML response from /api endpoint', response.status || 502);
+      }
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new ApiError('Invalid JSON response from API server', response.status || 502);
+      }
+    }
+
+    if (!response.ok) {
+      const msg = parsed?.error || parsed?.message || `HTTP ${response.status} error`;
+      throw new ApiError(msg, response.status, parsed);
+    }
+
+    return parsed;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(`Request timed out after ${timeoutMs}ms`, 408);
+    }
+    if (err instanceof ApiError) {
+      throw err;
+    }
+    throw new ApiError(err?.message || 'Network request failed', 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const api = {
+  /** Health & MongoDB status */
+  getHealth() {
+    return request('/health');
+  },
+
+  /** Auth */
+  login(payload) {
+    return request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  register(payload) {
+    return request('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  /** Job Openings */
+  async getOpenings(filters = {}) {
+    const res = await request(`/openings${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async createOpening(payload) {
+    const res = await request('/openings', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  async updateOpening(id, payload) {
+    const res = await request(`/openings/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  /** Candidates */
+  async getCandidates(filters = {}) {
+    const res = await request(`/candidates${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async createCandidate(payload) {
+    const res = await request('/candidates', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  async updateCandidateStatus(id, status) {
+    const res = await request(`/candidates/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status })
+    });
+    return unwrapData(res);
+  },
+
+  /** Evaluations */
+  async getEvaluations(filters = {}) {
+    const res = await request(`/evaluations${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async getEvaluationByCandidate(candidateId) {
+    const res = await request(`/evaluations/${encodeURIComponent(candidateId)}`);
+    return unwrapData(res);
+  },
+
+  async saveEvaluation(payload) {
+    const res = await request('/evaluations', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  /** Official Letters */
+  async getLetters(filters = {}) {
+    const res = await request(`/letters${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async getLetterByCandidate(candidateId) {
+    const res = await request(`/letters/${encodeURIComponent(candidateId)}`);
+    return unwrapData(res);
+  },
+
+  async issueLetter(payload) {
+    const res = await request('/letters', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  }
+};
+
+async function hydratePerCandidate(candidates, fetcher) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+  const settled = await Promise.allSettled(
+    candidates.map((cand) => fetcher(cand.candidate_id))
+  );
+  return settled
+    .filter((entry) => entry.status === 'fulfilled' && entry.value)
+    .map((entry) => entry.value);
+}
+
+/**
+ * Fetches health, openings, candidates, evaluations, and letters in parallel.
+ * Falls back cleanly to `fallbackData.js` if the backend API is unreachable.
+ *
+ * @returns {Promise<{
+ *   mode: 'live' | 'fallback',
+ *   health: object,
+ *   openings: Array,
+ *   candidates: Array,
+ *   evaluations: Array,
+ *   letters: Array
+ * }>}
+ */
+export async function loadPlatformData() {
+  const [healthRes, openingsRes, candidatesRes, evaluationsRes, lettersRes] =
+    await Promise.allSettled([
+      api.getHealth(),
+      api.getOpenings(),
+      api.getCandidates(),
+      api.getEvaluations(),
+      api.getLetters()
+    ]);
+
+  const liveHealthValid =
+    healthRes.status === 'fulfilled' &&
+    Boolean(healthRes.value && typeof healthRes.value === 'object' && healthRes.value.status);
+
+  const liveCoreAvailable =
+    liveHealthValid ||
+    openingsRes.status === 'fulfilled' ||
+    candidatesRes.status === 'fulfilled';
+
+  if (!liveCoreAvailable) {
+    return {
+      mode: 'fallback',
+      health: FALLBACK_HEALTH,
+      openings: FALLBACK_OPENINGS,
+      candidates: FALLBACK_CANDIDATES,
+      evaluations: FALLBACK_EVALUATIONS,
+      letters: FALLBACK_LETTERS
+    };
+  }
+
+  const candidates =
+    candidatesRes.status === 'fulfilled' ? candidatesRes.value : FALLBACK_CANDIDATES;
+
+  // Support both list endpoints (/api/evaluations) and candidate-scoped routes (/api/evaluations/:candidateId)
+  const evaluations =
+    evaluationsRes.status === 'fulfilled'
+      ? evaluationsRes.value
+      : await hydratePerCandidate(candidates, api.getEvaluationByCandidate);
+
+  const letters =
+    lettersRes.status === 'fulfilled'
+      ? lettersRes.value
+      : await hydratePerCandidate(candidates, api.getLetterByCandidate);
+
+  return {
+    mode: 'live',
+    health: liveHealthValid ? healthRes.value : FALLBACK_HEALTH,
+    openings: openingsRes.status === 'fulfilled' ? openingsRes.value : FALLBACK_OPENINGS,
+    candidates,
+    evaluations,
+    letters
+  };
+}

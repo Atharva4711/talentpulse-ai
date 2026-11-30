@@ -1,0 +1,518 @@
+/**
+ * TalentPulse AI — OmniRoute AI Gateway & Deterministic Interview Evaluator
+ * Implements quota-aware cascade: Optional Gemini API (via localStorage key) -> Local Heuristic Simulator.
+ */
+
+import { INTERVIEW_PROMPTS } from '../data/fallbackData.js';
+
+const GEMINI_KEY_STORAGE = 'tp_gemini_api_key';
+const GEMINI_ENDPOINT =
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const GATEWAY_TIMEOUT_MS = 8000;
+
+const TECHNICAL_VOCAB = [
+  'index',
+  'b-tree',
+  'latency',
+  'throughput',
+  'complexity',
+  'async',
+  'promise',
+  'state',
+  'database',
+  'schema',
+  'cache',
+  'redis',
+  'docker',
+  'kubernetes',
+  'webrtc',
+  'websocket',
+  'socket',
+  'api',
+  'rest',
+  'auth',
+  'jwt',
+  'scale',
+  'concurrency',
+  'deadlock',
+  'acid',
+  'normalization',
+  'tcp',
+  'http',
+  'react',
+  'node',
+  'express',
+  'mongodb',
+  'python',
+  'linux',
+  'ci/cd',
+  'pipeline',
+  'partition',
+  'query',
+  'algorithm',
+  'stack',
+  'queue',
+  'graph',
+  'idempotent',
+  'memoization',
+  'throttle',
+  'debounce',
+  'rollback',
+  'probe',
+  'cluster'
+];
+
+const REASONING_TERMS = [
+  'because',
+  'tradeoff',
+  'trade-off',
+  'instead',
+  'however',
+  'therefore',
+  'bottleneck',
+  'edge case',
+  'fallback',
+  'verify',
+  'measure',
+  'benchmark',
+  'root cause',
+  'prevent',
+  'isolate'
+];
+
+const STOPWORDS = new Set([
+  'about',
+  'after',
+  'could',
+  'describe',
+  'explain',
+  'from',
+  'have',
+  'how',
+  'into',
+  'more',
+  'tell',
+  'that',
+  'their',
+  'there',
+  'these',
+  'they',
+  'this',
+  'time',
+  'using',
+  'what',
+  'when',
+  'where',
+  'which',
+  'while',
+  'with',
+  'would',
+  'your'
+]);
+
+const FILLER_REGEX = /\b(um+|uh+|like|basically|actually|you know|sort of|kind of)\b/gi;
+
+function clamp(value, min = 0, max = 100) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function roundOne(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function readStoredApiKey() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return '';
+    const key = window.localStorage.getItem(GEMINI_KEY_STORAGE);
+    return typeof key === 'string' ? key.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function hasGeminiApiKey() {
+  return Boolean(readStoredApiKey());
+}
+
+export function saveGeminiApiKey(apiKey) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    const cleaned = typeof apiKey === 'string' ? apiKey.trim() : '';
+    if (!cleaned) {
+      window.localStorage.removeItem(GEMINI_KEY_STORAGE);
+    } else {
+      window.localStorage.setItem(GEMINI_KEY_STORAGE, cleaned);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractQuestionKeywords(question) {
+  if (typeof question !== 'string') return [];
+  return Array.from(
+    new Set(
+      question
+        .toLowerCase()
+        .replace(/[^a-z0-9/+\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((token) => token.length >= 4 && !STOPWORDS.has(token))
+    )
+  );
+}
+
+function inferRoleTags(roleTitle = '') {
+  const lower = String(roleTitle).toLowerCase();
+  if (lower.includes('lecturer') || lower.includes('faculty') || lower.includes('polytechnic') || lower.includes('teacher')) {
+    return ['lecturer', 'general'];
+  }
+  if (lower.includes('devops') || lower.includes('cloud') || lower.includes('sre') || lower.includes('infrastructure')) {
+    return ['devops', 'fullstack', 'general'];
+  }
+  if (lower.includes('mern') || lower.includes('full-stack') || lower.includes('fullstack') || lower.includes('erp') || lower.includes('developer') || lower.includes('engineer')) {
+    return ['fullstack', 'general'];
+  }
+  return ['fullstack', 'lecturer', 'devops', 'general'];
+}
+
+function normalizeAskedPrompt(entry) {
+  if (typeof entry === 'string') return entry.trim().toLowerCase();
+  if (entry && typeof entry === 'object') {
+    return String(entry.question || entry.prompt || '').trim().toLowerCase();
+  }
+  return '';
+}
+
+/**
+ * Selects the next non-repeating, role-aware interview question from `INTERVIEW_PROMPTS`.
+ * Safe to invoke synchronously or with `await`.
+ *
+ * @param {Array<string | { question?: string, prompt?: string }>} history
+ * @param {string} roleTitle
+ * @returns {string}
+ */
+export function getNextInterviewQuestion(history = [], roleTitle = '') {
+  const askedSet = new Set(
+    (Array.isArray(history) ? history : []).map(normalizeAskedPrompt).filter(Boolean)
+  );
+  const preferredTags = inferRoleTags(roleTitle);
+
+  const ranked = [...INTERVIEW_PROMPTS].sort((a, b) => {
+    const idxA = preferredTags.indexOf(a.roleTag);
+    const idxB = preferredTags.indexOf(b.roleTag);
+    const rankA = idxA === -1 ? 99 : idxA;
+    const rankB = idxB === -1 ? 99 : idxB;
+    return rankA - rankB;
+  });
+
+  const nextUnasked = ranked.find(
+    (item) => !askedSet.has(item.prompt.trim().toLowerCase())
+  );
+
+  if (nextUnasked) {
+    return nextUnasked.prompt;
+  }
+
+  return 'Looking back at the architecture or project you described, what single bottleneck or failure mode would you harden first if traffic grew 10x tomorrow?';
+}
+
+function buildLocalEvaluation({
+  question = '',
+  answerText = '',
+  durationSec = 45,
+  proctoringFlags = {},
+  wpm,
+  fillerCount,
+  roleTitle = ''
+}) {
+  const cleanAnswer = typeof answerText === 'string' ? answerText.trim() : '';
+  const words = cleanAnswer ? cleanAnswer.split(/\s+/).filter(Boolean) : [];
+  const wordCount = words.length;
+  const answerLower = cleanAnswer.toLowerCase();
+
+  const resolvedWpm =
+    typeof wpm === 'number' && Number.isFinite(wpm) && wpm > 0
+      ? Math.round(wpm)
+      : durationSec > 0 && wordCount > 0
+        ? Math.round((wordCount / durationSec) * 60)
+        : 0;
+
+  const resolvedFillers =
+    typeof fillerCount === 'number' && Number.isFinite(fillerCount) && fillerCount >= 0
+      ? fillerCount
+      : (cleanAnswer.match(FILLER_REGEX) || []).length;
+
+  const nextQuestion = getNextInterviewQuestion([{ question }], roleTitle);
+
+  if (wordCount < 8) {
+    return {
+      source: 'local-heuristic',
+      technicalScore: 24,
+      communicationScore: 28,
+      problemSolvingScore: 22,
+      compositeScore: 24.6,
+      starBreakdown: {
+        situation: 'Insufficient context provided in response.',
+        task: 'Problem constraints and objectives were not articulated.',
+        action: 'Specific implementation steps were missing.',
+        result: 'No measurable outcome or verification reported.'
+      },
+      verdict: 'Needs Elaboration — Incomplete Response',
+      feedback:
+        'Your response is too brief to score technical depth or STAR clarity. Provide concrete context, architecture choices, and measurable results (aim for 45–120 words).',
+      nextQuestion
+    };
+  }
+
+  const questionKeywords = extractQuestionKeywords(question);
+  const keywordHits = questionKeywords.filter((kw) => answerLower.includes(kw));
+  const techHits = TECHNICAL_VOCAB.filter((term) => answerLower.includes(term));
+  const reasoningHits = REASONING_TERMS.filter((term) => answerLower.includes(term));
+  const metricHits =
+    cleanAnswer.match(/\b\d[\d,.]*\s?(?:%|ms|s|sec|fps|rps|qps|x|k\+?|users|students|queries|requests)\b/gi) || [];
+
+  const sentenceCount = cleanAnswer.split(/[.!?]+/).filter((s) => s.trim().length > 3).length;
+
+  // Score calculation
+  const depthBonus = Math.min(28, wordCount * 0.32);
+  const technicalScore = clamp(
+    roundOne(34 + Math.min(30, techHits.length * 6) + Math.min(18, keywordHits.length * 6) + depthBonus * 0.55)
+  );
+
+  // Ideal speaking pace ~110-165 WPM; penalize excessive filler ratio
+  let pacingPoints = 22;
+  if (resolvedWpm >= 105 && resolvedWpm <= 165) pacingPoints = 32;
+  else if (resolvedWpm >= 85 && resolvedWpm <= 185) pacingPoints = 26;
+  const fillerRatio = wordCount > 0 ? resolvedFillers / wordCount : 0;
+  const fillerPenalty = Math.min(18, Math.round(fillerRatio * 220));
+
+  const communicationScore = clamp(
+    roundOne(38 + pacingPoints + Math.min(18, sentenceCount * 4.5) + Math.min(12, wordCount * 0.12) - fillerPenalty)
+  );
+
+  const hasSituation = /\b(when|during|while|production|campus|system|project|sprint|faced|had)\b/i.test(cleanAnswer);
+  const hasTask = /\b(goal|needed|required|challenge|ensure|fix|stabilize|prevent|latency|bottleneck|target)\b/i.test(cleanAnswer);
+  const hasAction = /\b(implemented|built|designed|configured|indexed|refactored|optimized|added|used|applied|wrote|created)\b/i.test(cleanAnswer);
+  const hasResult = metricHits.length > 0 || /\b(reduced|improved|increased|eliminated|achieved|zero|faster|resolved)\b/i.test(cleanAnswer);
+
+  const starCoverageCount = [hasSituation, hasTask, hasAction, hasResult].filter(Boolean).length;
+
+  const problemSolvingScore = clamp(
+    roundOne(32 + starCoverageCount * 9 + Math.min(18, reasoningHits.length * 6) + Math.min(12, metricHits.length * 5))
+  );
+
+  const tabSwitches = Number(proctoringFlags?.tab_switches || 0);
+  const gazeDeviations = Number(proctoringFlags?.gaze_deviations || 0);
+  const multiFaces = Number(proctoringFlags?.multiple_faces_detected || 0);
+  const totalFlags = tabSwitches + gazeDeviations + multiFaces * 2;
+  const proctoringPenalty = Math.min(12, totalFlags * 3);
+
+  const compositeScore = clamp(
+    roundOne(technicalScore * 0.4 + communicationScore * 0.3 + problemSolvingScore * 0.3 - proctoringPenalty)
+  );
+
+  const starBreakdown = {
+    situation: hasSituation
+      ? 'Established operational context and system environment clearly.'
+      : 'Context was brief; state the baseline scale or environment upfront.',
+    task: hasTask
+      ? 'Identified technical constraints and reliability objectives.'
+      : 'Explicitly define the bottleneck or target constraint before jumping to code.',
+    action: hasAction
+      ? `Articulated concrete engineering steps${techHits.length ? ` (${techHits.slice(0, 4).join(', ')})` : ''}.`
+      : 'Detail the exact architectural or algorithmic steps you personally executed.',
+    result: hasResult
+      ? `Demonstrated measurable impact${metricHits.length ? ` (${metricHits.slice(0, 3).join(', ')})` : ''}.`
+      : 'Quantify the outcome (latency delta, error rate drop, or throughput gain).'
+  };
+
+  let verdict;
+  if (compositeScore >= 85 && totalFlags === 0) {
+    verdict = 'Strong Hire — High Technical & STAR Clarity';
+  } else if (compositeScore >= 72) {
+    verdict = totalFlags > 1 ? 'Shortlist with Proctoring Review' : 'Hire / Shortlist — Solid Execution';
+  } else if (compositeScore >= 55) {
+    verdict = 'Hold — Probe Architectural Depth Further';
+  } else {
+    verdict = 'Needs Improvement — Weak Technical Evidence';
+  }
+
+  const feedbackParts = [];
+  if (techHits.length >= 3) {
+    feedbackParts.push(`Strong domain vocabulary (${techHits.slice(0, 4).join(', ')}).`);
+  } else {
+    feedbackParts.push('Include deeper architectural specifics (indexing, concurrency, caching, or trade-offs).');
+  }
+  if (metricHits.length === 0) {
+    feedbackParts.push('Add quantifiable metrics (e.g., latency in ms, % speedup, or concurrency scale) to strengthen STAR Result.');
+  }
+  if (totalFlags > 0) {
+    feedbackParts.push(`Proctoring noted ${totalFlags} integrity alert(s), reducing composite confidence.`);
+  }
+
+  return {
+    source: 'local-heuristic',
+    technicalScore,
+    communicationScore,
+    problemSolvingScore,
+    compositeScore,
+    starBreakdown,
+    verdict,
+    feedback: feedbackParts.join(' '),
+    nextQuestion
+  };
+}
+
+function validateGeminiPayload(raw, fallbackNextQuestion) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const technicalScore = clamp(roundOne(Number(raw.technicalScore)));
+  const communicationScore = clamp(roundOne(Number(raw.communicationScore)));
+  const problemSolvingScore = clamp(roundOne(Number(raw.problemSolvingScore)));
+
+  if (
+    Number.isNaN(technicalScore) ||
+    Number.isNaN(communicationScore) ||
+    Number.isNaN(problemSolvingScore)
+  ) {
+    return null;
+  }
+
+  const compositeCandidate = Number(raw.compositeScore);
+  const compositeScore = Number.isFinite(compositeCandidate)
+    ? clamp(roundOne(compositeCandidate))
+    : roundOne(technicalScore * 0.4 + communicationScore * 0.3 + problemSolvingScore * 0.3);
+
+  const star = raw.starBreakdown && typeof raw.starBreakdown === 'object' ? raw.starBreakdown : {};
+
+  return {
+    source: 'gemini',
+    technicalScore,
+    communicationScore,
+    problemSolvingScore,
+    compositeScore,
+    starBreakdown: {
+      situation: String(star.situation || 'Context assessed by Gemini evaluator.'),
+      task: String(star.task || 'Constraints assessed by Gemini evaluator.'),
+      action: String(star.action || 'Engineering actions assessed by Gemini evaluator.'),
+      result: String(star.result || 'Outcome assessed by Gemini evaluator.')
+    },
+    verdict: String(raw.verdict || 'Evaluated via Gemini Gateway'),
+    feedback: String(raw.feedback || 'Response evaluated successfully.'),
+    nextQuestion: String(raw.nextQuestion || fallbackNextQuestion)
+  };
+}
+
+async function callGeminiEvaluator(apiKey, params, fallbackNextQuestion) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GATEWAY_TIMEOUT_MS);
+
+  const promptPayload = {
+    question: params.question || '',
+    answerText: params.answerText || '',
+    durationSec: params.durationSec ?? 45,
+    wpm: params.wpm ?? null,
+    fillerCount: params.fillerCount ?? null,
+    proctoringFlags: params.proctoringFlags || {},
+    roleTitle: params.roleTitle || 'Software / Academic Candidate'
+  };
+
+  const systemInstruction = [
+    'You are an objective senior technical interviewer scoring one candidate answer using the STAR rubric.',
+    'Return strict JSON with keys: technicalScore (0-100), communicationScore (0-100), problemSolvingScore (0-100), compositeScore (0-100),',
+    'starBreakdown ({ situation, task, action, result }), verdict (string), feedback (concise 2-sentence string), nextQuestion (single sharp follow-up question).'
+  ].join(' ');
+
+  try {
+    const response = await fetch(`${GEMINI_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `${systemInstruction}\n\nCandidate Input:\n${JSON.stringify(promptPayload)}` }]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json'
+        }
+      })
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const body = await response.json();
+    const rawText = body?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) return null;
+
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleaned);
+    return validateGeminiPayload(parsed, fallbackNextQuestion);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Evaluates a candidate's interview response through the OmniRoute gateway.
+ * Uses Gemini API when `localStorage.tp_gemini_api_key` is set and reachable,
+ * seamlessly falling back to the deterministic local heuristic simulator.
+ * Never throws.
+ *
+ * @param {{
+ *   question?: string,
+ *   answerText?: string,
+ *   durationSec?: number,
+ *   proctoringFlags?: { tab_switches?: number, gaze_deviations?: number, multiple_faces_detected?: number },
+ *   wpm?: number,
+ *   fillerCount?: number,
+ *   roleTitle?: string
+ * }} params
+ * @returns {Promise<{
+ *   source: 'gemini' | 'local-heuristic',
+ *   technicalScore: number,
+ *   communicationScore: number,
+ *   problemSolvingScore: number,
+ *   compositeScore: number,
+ *   starBreakdown: { situation: string, task: string, action: string, result: string },
+ *   verdict: string,
+ *   feedback: string,
+ *   nextQuestion: string
+ * }>}
+ */
+export async function evaluateInterviewResponse(params = {}) {
+  const safeParams = params && typeof params === 'object' ? params : {};
+  const fallbackResult = buildLocalEvaluation(safeParams);
+
+  const apiKey = readStoredApiKey();
+  if (!apiKey) {
+    return fallbackResult;
+  }
+
+  const answerWords = typeof safeParams.answerText === 'string'
+    ? safeParams.answerText.trim().split(/\s+/).filter(Boolean).length
+    : 0;
+
+  if (answerWords < 4) {
+    return fallbackResult;
+  }
+
+  try {
+    const geminiResult = await callGeminiEvaluator(
+      apiKey,
+      safeParams,
+      fallbackResult.nextQuestion
+    );
+    return geminiResult || fallbackResult;
+  } catch {
+    return fallbackResult;
+  }
+}
