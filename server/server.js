@@ -28,6 +28,64 @@ const Candidate = require('./models/Candidate');
 const Evaluation = require('./models/Evaluation');
 const OfficialLetter = require('./models/OfficialLetter');
 
+// Shared domain constants & helpers
+const VALID_OPENING_STATUSES = ['active', 'closed', 'draft'];
+const VALID_CANDIDATE_STATUSES = [
+  'applied',
+  'screening',
+  'interview_scheduled',
+  'evaluated',
+  'shortlisted',
+  'rejected',
+  'hired'
+];
+const EVALUATION_ADVANCEABLE_STATUSES = ['applied', 'screening', 'interview_scheduled'];
+const VALID_LETTER_TYPES = ['appointment_order', 'offer_letter'];
+const KNOWN_TENANTS = ['govt_polytechnic', 'apex_systems'];
+
+let lastGeneratedTimestamp = 0;
+
+/**
+ * Generates a monotonically increasing millisecond timestamp string so rapid
+ * sequential requests within the same millisecond never collide on generated IDs.
+ */
+const nextUniqueTimestamp = () => {
+  const now = Date.now();
+  lastGeneratedTimestamp = now > lastGeneratedTimestamp ? now : lastGeneratedTimestamp + 1;
+  return String(lastGeneratedTimestamp);
+};
+
+const trimString = (value) => (typeof value === 'string' ? value.trim() : '');
+
+const stripImmutableFields = (source, extraKeys = []) => {
+  const excluded = new Set(['_id', '__v', 'createdAt', 'updatedAt', ...extraKeys]);
+  const sanitized = {};
+  for (const [key, value] of Object.entries(source || {})) {
+    if (!excluded.has(key)) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+};
+
+const buildUpsertUpdate = (body, idField, prefix, digits, extraExcludes = []) => {
+  const payload = stripImmutableFields(body, [idField, ...extraExcludes]);
+  const providedId = trimString(body?.[idField]);
+  const update = { $set: payload };
+
+  if (providedId) {
+    update.$set[idField] = providedId;
+  } else {
+    update.$setOnInsert = {
+      [idField]: `${prefix}-${nextUniqueTimestamp().slice(-digits)}`
+    };
+  }
+
+  return update;
+};
+
+const createCountMap = (keys) => keys.reduce((acc, key) => ({ ...acc, [key]: 0 }), {});
+
 // -------------------------------------------------------------
 // 1. HEALTH & DATABASE STATUS ROUTE
 // -------------------------------------------------------------
@@ -57,14 +115,77 @@ app.get('/api/health', (req, res) => {
 // -------------------------------------------------------------
 // 2. AUTHENTICATION & USERS ROUTES
 // -------------------------------------------------------------
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { name, email, password, role, tenant_id, phone } = req.body || {};
+    const trimmedName = trimString(name);
+    const normalizedEmail = trimString(email).toLowerCase();
+    const trimmedTenant = trimString(tenant_id);
+
+    if (!trimmedName || !normalizedEmail || !password || !trimmedTenant) {
+      return res.status(400).json({
+        error: 'Please provide name, email, password, and tenant_id'
+      });
+    }
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
+
+    const userPayload = {
+      user_id: `USR-${nextUniqueTimestamp()}`,
+      name: trimmedName,
+      email: normalizedEmail,
+      password,
+      tenant_id: trimmedTenant
+    };
+
+    const trimmedRole = trimString(role);
+    if (trimmedRole) {
+      userPayload.role = trimmedRole;
+    }
+
+    const trimmedPhone = trimString(phone);
+    if (trimmedPhone) {
+      userPayload.phone = trimmedPhone;
+    }
+
+    const user = await User.create(userPayload);
+
+    res.status(201).json({
+      success: true,
+      message: 'Registration successful',
+      user: {
+        user_id: user.user_id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        tenant_id: user.tenant_id,
+        phone: user.phone
+      },
+      token: `jwt_session_token_${user.user_id}_${Date.now()}`
+    });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({ error: err.message });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/auth/login', async (req, res) => {
   try {
-    const { email, password, tenant_id } = req.body;
-    if (!email || !password) {
+    const { email, password, tenant_id } = req.body || {};
+    const normalizedEmail = trimString(email).toLowerCase();
+    if (!normalizedEmail || !password) {
       return res.status(400).json({ error: 'Please provide email and password' });
     }
 
-    const query = { email: email.toLowerCase() };
+    const query = { email: normalizedEmail };
     if (tenant_id) query.tenant_id = tenant_id;
 
     const user = await User.findOne(query).select('+password');
@@ -112,8 +233,37 @@ app.get('/api/openings', async (req, res) => {
 
 app.post('/api/openings', async (req, res) => {
   try {
-    const opening = await JobOpening.create(req.body);
+    const payload = {
+      ...req.body,
+      opening_id: trimString(req.body?.opening_id) || `JOB-${nextUniqueTimestamp().slice(-5)}`
+    };
+    const opening = await JobOpening.create(payload);
     res.status(201).json({ success: true, data: opening });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/openings/:id', async (req, res) => {
+  try {
+    if (req.body?.status !== undefined && !VALID_OPENING_STATUSES.includes(req.body.status)) {
+      return res.status(400).json({
+        error: `Invalid status. Allowed values: ${VALID_OPENING_STATUSES.join(', ')}`
+      });
+    }
+
+    const updates = stripImmutableFields(req.body, ['opening_id']);
+    const opening = await JobOpening.findOneAndUpdate(
+      { opening_id: req.params.id },
+      updates,
+      { new: true, runValidators: true }
+    );
+
+    if (!opening) {
+      return res.status(404).json({ error: 'Job opening not found' });
+    }
+
+    res.json({ success: true, data: opening });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -139,7 +289,13 @@ app.get('/api/candidates', async (req, res) => {
 
 app.post('/api/candidates', async (req, res) => {
   try {
-    const candidate = await Candidate.create(req.body);
+    const ts = nextUniqueTimestamp();
+    const payload = {
+      ...req.body,
+      candidate_id: trimString(req.body?.candidate_id) || `CAND-${ts.slice(-5)}`,
+      interview_token: trimString(req.body?.interview_token) || `TP-${ts.slice(-4)}`
+    };
+    const candidate = await Candidate.create(payload);
     res.status(201).json({ success: true, data: candidate });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -148,11 +304,17 @@ app.post('/api/candidates', async (req, res) => {
 
 app.patch('/api/candidates/:id/status', async (req, res) => {
   try {
-    const { status } = req.body;
+    const { status } = req.body || {};
+    if (!status || !VALID_CANDIDATE_STATUSES.includes(status)) {
+      return res.status(400).json({
+        error: `Invalid status. Allowed values: ${VALID_CANDIDATE_STATUSES.join(', ')}`
+      });
+    }
+
     const candidate = await Candidate.findOneAndUpdate(
       { candidate_id: req.params.id },
       { status },
-      { new: true }
+      { new: true, runValidators: true }
     );
     if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
     res.json({ success: true, data: candidate });
@@ -164,6 +326,20 @@ app.patch('/api/candidates/:id/status', async (req, res) => {
 // -------------------------------------------------------------
 // 5. EVALUATIONS & OFFICIAL LETTERS ROUTES
 // -------------------------------------------------------------
+app.get('/api/evaluations', async (req, res) => {
+  try {
+    const { tenant_id, candidate_id } = req.query;
+    const filter = {};
+    if (tenant_id) filter.tenant_id = tenant_id;
+    if (candidate_id) filter.candidate_id = candidate_id;
+
+    const evaluations = await Evaluation.find(filter).sort({ createdAt: -1 });
+    res.json({ success: true, count: evaluations.length, data: evaluations });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/evaluations/:candidateId', async (req, res) => {
   try {
     const evaluation = await Evaluation.findOne({ candidate_id: req.params.candidateId });
@@ -174,11 +350,251 @@ app.get('/api/evaluations/:candidateId', async (req, res) => {
   }
 });
 
+app.post('/api/evaluations', async (req, res) => {
+  try {
+    const candidateId = trimString(req.body?.candidate_id);
+    if (!candidateId) {
+      return res.status(400).json({ error: 'candidate_id is required' });
+    }
+
+    const updateOp = buildUpsertUpdate(req.body, 'evaluation_id', 'EVAL', 5);
+    updateOp.$set.candidate_id = candidateId;
+
+    const evaluation = await Evaluation.findOneAndUpdate(
+      { candidate_id: candidateId },
+      updateOp,
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+    );
+
+    await Candidate.findOneAndUpdate(
+      {
+        candidate_id: candidateId,
+        status: { $in: EVALUATION_ADVANCEABLE_STATUSES }
+      },
+      { status: 'evaluated' },
+      { new: true, runValidators: true }
+    );
+
+    res.status(201).json({ success: true, data: evaluation });
+  } catch (err) {
+    res.status(err.code === 11000 ? 409 : 400).json({ error: err.message });
+  }
+});
+
+app.get('/api/letters', async (req, res) => {
+  try {
+    const { tenant_id, candidate_id } = req.query;
+    const filter = {};
+    if (tenant_id) filter.tenant_id = tenant_id;
+    if (candidate_id) filter.candidate_id = candidate_id;
+
+    const letters = await OfficialLetter.find(filter).sort({ createdAt: -1 });
+    res.json({ success: true, count: letters.length, data: letters });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/letters/:candidateId', async (req, res) => {
   try {
     const letter = await OfficialLetter.findOne({ candidate_id: req.params.candidateId });
     if (!letter) return res.status(404).json({ error: 'Official letter not found for this candidate' });
     res.json({ success: true, data: letter });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/letters', async (req, res) => {
+  try {
+    const candidateId = trimString(req.body?.candidate_id);
+    if (!candidateId) {
+      return res.status(400).json({ error: 'candidate_id is required' });
+    }
+
+    let targetCandidateStatus = 'hired';
+    const rawCandidateStatus = req.body?.candidate_status;
+    if (rawCandidateStatus === null || rawCandidateStatus === false) {
+      targetCandidateStatus = null;
+    } else if (rawCandidateStatus !== undefined) {
+      const normalizedStatus = trimString(rawCandidateStatus);
+      if (normalizedStatus) {
+        if (!VALID_CANDIDATE_STATUSES.includes(normalizedStatus)) {
+          return res.status(400).json({
+            error: `Invalid candidate_status. Allowed values: ${VALID_CANDIDATE_STATUSES.join(', ')}`
+          });
+        }
+        targetCandidateStatus = normalizedStatus;
+      } else if (typeof rawCandidateStatus !== 'string') {
+        return res.status(400).json({
+          error: `Invalid candidate_status. Allowed values: ${VALID_CANDIDATE_STATUSES.join(', ')}`
+        });
+      }
+    }
+
+    const updateOp = buildUpsertUpdate(req.body, 'letter_id', 'LTR', 6, ['candidate_status']);
+    updateOp.$set.candidate_id = candidateId;
+
+    const letter = await OfficialLetter.findOneAndUpdate(
+      { candidate_id: candidateId },
+      updateOp,
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+    );
+
+    if (targetCandidateStatus) {
+      await Candidate.findOneAndUpdate(
+        { candidate_id: candidateId },
+        { status: targetCandidateStatus },
+        { new: true, runValidators: true }
+      );
+    }
+
+    res.status(201).json({ success: true, data: letter });
+  } catch (err) {
+    res.status(err.code === 11000 ? 409 : 400).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// 6. DASHBOARD ANALYTICS & SUMMARY ROUTE
+// -------------------------------------------------------------
+app.get('/api/dashboard/summary', async (req, res) => {
+  try {
+    const tenantId = trimString(req.query.tenant_id);
+    const filter = tenantId ? { tenant_id: tenantId } : {};
+
+    const [openingStats, candidateStats, evaluationStats, letterStats] = await Promise.all([
+      JobOpening.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: { tenant_id: '$tenant_id', status: '$status' },
+            count: { $sum: 1 },
+            vacancies: { $sum: { $ifNull: ['$vacancies', 0] } }
+          }
+        }
+      ]),
+      Candidate.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: { tenant_id: '$tenant_id', status: '$status' },
+            count: { $sum: 1 },
+            sum_ats: { $sum: { $ifNull: ['$ats_score', 0] } }
+          }
+        }
+      ]),
+      Evaluation.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: '$tenant_id',
+            count: { $sum: 1 },
+            sum_composite: { $sum: { $ifNull: ['$composite_score', 0] } }
+          }
+        }
+      ]),
+      OfficialLetter.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: { tenant_id: '$tenant_id', letter_type: '$letter_type' },
+            count: { $sum: 1 },
+            sealed: { $sum: { $cond: ['$is_sealed', 1, 0] } }
+          }
+        }
+      ])
+    ]);
+
+    const tenantsToReport = tenantId ? [tenantId] : KNOWN_TENANTS;
+    const byTenant = tenantsToReport.reduce((acc, tid) => {
+      acc[tid] = { openings: 0, candidates: 0, evaluations: 0, letters: 0 };
+      return acc;
+    }, {});
+
+    const ensureTenantBucket = (tid) => {
+      if (tid && !byTenant[tid]) {
+        byTenant[tid] = { openings: 0, candidates: 0, evaluations: 0, letters: 0 };
+      }
+      return byTenant[tid];
+    };
+
+    const openingByStatus = createCountMap(VALID_OPENING_STATUSES);
+    let totalOpenings = 0;
+    let totalVacancies = 0;
+    for (const row of openingStats) {
+      const { tenant_id: tid, status } = row._id || {};
+      totalOpenings += row.count;
+      totalVacancies += row.vacancies || 0;
+      if (status in openingByStatus) openingByStatus[status] += row.count;
+      const bucket = ensureTenantBucket(tid);
+      if (bucket) bucket.openings += row.count;
+    }
+
+    const candidateByStatus = createCountMap(VALID_CANDIDATE_STATUSES);
+    let totalCandidates = 0;
+    let totalAtsScore = 0;
+    for (const row of candidateStats) {
+      const { tenant_id: tid, status } = row._id || {};
+      totalCandidates += row.count;
+      totalAtsScore += row.sum_ats || 0;
+      if (status in candidateByStatus) candidateByStatus[status] += row.count;
+      const bucket = ensureTenantBucket(tid);
+      if (bucket) bucket.candidates += row.count;
+    }
+
+    let totalEvaluations = 0;
+    let totalCompositeScore = 0;
+    for (const row of evaluationStats) {
+      totalEvaluations += row.count;
+      totalCompositeScore += row.sum_composite || 0;
+      const bucket = ensureTenantBucket(row._id);
+      if (bucket) bucket.evaluations += row.count;
+    }
+
+    const letterByType = createCountMap(VALID_LETTER_TYPES);
+    let totalLetters = 0;
+    let sealedLetters = 0;
+    for (const row of letterStats) {
+      const { tenant_id: tid, letter_type: letterType } = row._id || {};
+      totalLetters += row.count;
+      sealedLetters += row.sealed || 0;
+      if (letterType in letterByType) letterByType[letterType] += row.count;
+      const bucket = ensureTenantBucket(tid);
+      if (bucket) bucket.letters += row.count;
+    }
+
+    res.json({
+      success: true,
+      tenant_id: tenantId || 'all',
+      data: {
+        openings: {
+          total: totalOpenings,
+          ...openingByStatus,
+          total_vacancies: totalVacancies,
+          by_status: openingByStatus
+        },
+        candidates: {
+          total: totalCandidates,
+          ...candidateByStatus,
+          average_ats_score: totalCandidates ? Number((totalAtsScore / totalCandidates).toFixed(2)) : 0,
+          by_status: candidateByStatus
+        },
+        evaluations: {
+          total: totalEvaluations,
+          average_composite_score: totalEvaluations
+            ? Number((totalCompositeScore / totalEvaluations).toFixed(2))
+            : 0
+        },
+        letters: {
+          total: totalLetters,
+          sealed: sealedLetters,
+          ...letterByType,
+          by_type: letterByType
+        },
+        by_tenant: byTenant
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
