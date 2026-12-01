@@ -82,6 +82,7 @@ export function CandidateView({
   onSaveEvaluation,
   onSaveAssessment,
   onSaveSession,
+  onRefreshData,
   onMarkNotificationRead,
   showToast,
   theme,
@@ -552,6 +553,7 @@ export function CandidateView({
             currentCandidateId={activeCandidate?.candidate_id || ''}
             onSaveEvaluation={onSaveEvaluation}
             onSaveSession={onSaveSession}
+            onRefreshData={onRefreshData}
             showToast={showToast}
           />
         ) : (

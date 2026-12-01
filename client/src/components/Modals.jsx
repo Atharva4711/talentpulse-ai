@@ -583,6 +583,7 @@ function CandidateDossierContent({
   candidate,
   evaluation,
   letter,
+  session,
   job,
   onStatusChange,
   onIssueLetter,
@@ -622,13 +623,14 @@ function CandidateDossierContent({
 
   const radarMetrics = useMemo(
     () => ({
-      atsMatch: candidate?.ats_score ?? evaluation?.composite_score ?? 0,
-      techDepth: evaluation?.technical_score ?? 0,
-      communication: evaluation?.communication_score ?? 0,
-      integrity: evaluation?.integrity_score ?? 100,
-      starRigor: evaluation?.problem_solving_score ?? evaluation?.composite_score ?? 0,
+      technical_score: evaluation?.technical_score ?? 0,
+      problem_solving_score: evaluation?.problem_solving_score ?? evaluation?.composite_score ?? 0,
+      communication_score: evaluation?.communication_score ?? 0,
+      confidence_score: evaluation?.confidence_score ?? Math.round((Number(evaluation?.acoustic_metrics?.speech_confidence) || 0.9) * 100),
+      gesture_score: evaluation?.gesture_score ?? session?.gesture_stability_pct ?? 90,
+      integrity_score: evaluation?.integrity_score ?? 100,
     }),
-    [candidate, evaluation]
+    [evaluation, session]
   )
 
   const handleStatusClick = async (nextStatus) => {
@@ -868,29 +870,39 @@ function CandidateDossierContent({
                         <span className="telemetry-value">{acoustic.filler_words_count ?? 0}</span>
                       </div>
                       <div className="telemetry-card">
-                        <span className="telemetry-label">Confidence</span>
+                        <span className="telemetry-label">Confidence / Gaze</span>
                         <span className="telemetry-value">
-                          {Math.round((Number(acoustic.speech_confidence) || 0.9) * 100)}%
+                          {evaluation.confidence_score ?? Math.round((Number(acoustic.speech_confidence) || 0.9) * 100)}%
                         </span>
                       </div>
                     </div>
 
                     <div className="telemetry-grid">
                       <div className="telemetry-card">
-                        <span className="telemetry-label">Tab Switches</span>
-                        <span className="telemetry-value">{flags.tab_switches ?? 0}</span>
+                        <span className="telemetry-label">Hand Gestures</span>
+                        <span className="telemetry-value">{evaluation.gesture_score ?? session?.gesture_stability_pct ?? 90}%</span>
                       </div>
                       <div className="telemetry-card">
-                        <span className="telemetry-label">Gaze Deviations</span>
-                        <span className="telemetry-value">{flags.gaze_deviations ?? 0}</span>
+                        <span className="telemetry-label">Tab / Blur / FS</span>
+                        <span className="telemetry-value">
+                          {(flags.tab_switches ?? 0) + (flags.window_blurs ?? 0) + (flags.fullscreen_exits ?? 0)}
+                        </span>
                       </div>
                       <div className="telemetry-card">
-                        <span className="telemetry-label">Multi-Face Alerts</span>
-                        <span className="telemetry-value">{flags.multiple_faces_detected ?? 0}</span>
+                        <span className="telemetry-label">Multi-Face / Copy</span>
+                        <span className="telemetry-value">
+                          {(flags.multiple_faces_detected ?? 0) + (flags.copy_paste_attempts ?? 0)}
+                        </span>
                       </div>
                     </div>
                   </div>
                 </div>
+
+                {Array.isArray(evaluation.red_flags) && evaluation.red_flags.length > 0 && (
+                  <div className="form-error">
+                    <strong>Proctoring & Quality Flags:</strong> {evaluation.red_flags.join(' · ')}
+                  </div>
+                )}
 
                 <div className="star-grid">
                   <div className="star-card">
@@ -910,6 +922,48 @@ function CandidateDossierContent({
                     <p className="star-card-text">{star.result || '—'}</p>
                   </div>
                 </div>
+
+                {Array.isArray(evaluation.question_evaluations) && evaluation.question_evaluations.length > 0 && (
+                  <div className="content-card" style={{ gap: 10 }}>
+                    <div className="card-header-row" style={{ marginBottom: 0 }}>
+                      <span className="card-title">Annotated Per-Question Transcript ({evaluation.question_evaluations.length})</span>
+                    </div>
+                    {evaluation.question_evaluations.map((qe, idx) => (
+                      <div key={idx} className="transcript-entry">
+                        <div className="transcript-speaker" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span>{qe.stage || `Turn ${idx + 1}`} · Score {qe.composite_score}%</span>
+                          <span className="form-hint">{qe.wpm || 130} WPM · {qe.filler_count ?? 0} fillers</span>
+                        </div>
+                        <div style={{ fontWeight: 700, marginBottom: 4 }}>{qe.question}</div>
+                        <div style={{ marginBottom: 4 }}>{qe.answer}</div>
+                        {qe.feedback && <div className="form-hint">AI Feedback: {qe.feedback}</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {Array.isArray(session?.violation_timeline) && session.violation_timeline.length > 0 && (
+                  <div className="content-card" style={{ gap: 10 }}>
+                    <div className="card-header-row" style={{ marginBottom: 0 }}>
+                      <span className="card-title">Session Violation Audit ({session.violation_timeline.length})</span>
+                    </div>
+                    {session.violation_timeline.map((v, idx) => (
+                      <div key={idx} className="test-case-row failed">
+                        <div>
+                          <strong>{String(v.type || 'alert').replace(/_/g, ' ').toUpperCase()}</strong>
+                          <div style={{ fontSize: 12 }}>{v.detail}</div>
+                        </div>
+                        {v.snapshot_data && (
+                          <img
+                            src={v.snapshot_data}
+                            alt="Violation snapshot"
+                            style={{ width: 64, height: 36, borderRadius: 6, objectFit: 'cover' }}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             ) : (
               <div className="empty-state-box">
@@ -970,12 +1024,28 @@ function CandidateDossierContent({
                       {letter.issued_by}
                     </div>
                   </div>
-                  {letter.is_sealed !== false && (
+                  {letter.is_sealed !== false ? (
                     <div className="letter-seal">
                       <span>TalentPulse</span>
                       <span>Verified</span>
                       <span>Sealed</span>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-action-btn no-print"
+                      disabled={letterBusy}
+                      onClick={() =>
+                        onIssueLetter?.({
+                          ...letter,
+                          is_sealed: true,
+                          issued_by: getDefaultAuthority(letter.tenant_id),
+                        })
+                      }
+                    >
+                      <Icons.Award size={15} />
+                      <span>{letterBusy ? 'Sealing...' : 'Seal & Finalize Letter'}</span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -1080,6 +1150,7 @@ export function CandidateDossierModal({
   candidate,
   evaluation,
   letter,
+  session,
   job,
   onStatusChange,
   onIssueLetter,
@@ -1092,6 +1163,7 @@ export function CandidateDossierModal({
       candidate={candidate}
       evaluation={evaluation}
       letter={letter}
+      session={session}
       job={job}
       onStatusChange={onStatusChange}
       onIssueLetter={onIssueLetter}

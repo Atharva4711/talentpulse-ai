@@ -417,6 +417,13 @@ export default function App() {
         : null,
     [letters, dossierCandidate]
   )
+  const dossierSession = useMemo(
+    () =>
+      dossierCandidate
+        ? sessions.find((s) => s.candidate_id === dossierCandidate.candidate_id) || null
+        : null,
+    [sessions, dossierCandidate]
+  )
   const dossierJob = useMemo(
     () =>
       dossierCandidate
@@ -680,6 +687,7 @@ export default function App() {
               onSaveEvaluation={handleSaveEvaluation}
               onSaveAssessment={handleSaveAssessment}
               onSaveSession={handleSaveSession}
+              onRefreshData={() => refreshData({ silent: true })}
               onMarkNotificationRead={handleMarkNotificationRead}
               showToast={showToast}
               theme={theme}
@@ -743,6 +751,7 @@ export default function App() {
         candidate={dossierCandidate}
         evaluation={dossierEvaluation}
         letter={dossierLetter}
+        session={dossierSession}
         job={dossierJob}
         onStatusChange={handleQuickStatusChange}
         onIssueLetter={handleIssueLetter}

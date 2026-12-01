@@ -192,6 +192,35 @@ function normalizeAskedPrompt(entry) {
  * @param {string} roleTitle
  * @returns {string}
  */
+export const INTERVIEW_STAGES = [
+  { step: 1, key: 'intro', label: 'Intro & Role Fit', focus: 'Motivation, background & role readiness' },
+  { step: 2, key: 'technical', label: 'Role Technical Depth', focus: 'Stack architecture, core skills & optimization' },
+  { step: 3, key: 'behavioral', label: 'STAR Behavioral', focus: 'Situation, Task, Action & Measurable Result' },
+  { step: 4, key: 'followup', label: 'Adaptive Follow-Up', focus: 'Edge cases, integrity & failure handling' },
+];
+
+export function buildAdaptiveQuestion({ stage = 1, job = null, lastAnswer = '', history = [] }) {
+  const title = job?.title || 'this engineering role';
+  const skills = Array.isArray(job?.required_skills) && job.required_skills.length > 0
+    ? job.required_skills.slice(0, 3).join(', ')
+    : 'React, Node.js, and Databases';
+
+  if (stage === 1) {
+    return `Welcome to TalentPulse AI HR! Let's start with Stage 1 (Intro & Fit): Briefly introduce your strongest hands-on project and explain why you're a strong fit for ${title} requiring ${skills}.`;
+  }
+  if (stage === 2) {
+    return `Stage 2 (Technical Depth): Looking at ${skills} for ${title}, walk me through how you would diagnose and fix a production performance bottleneck or schema scaling issue end-to-end.`;
+  }
+  if (stage === 3) {
+    return getNextInterviewQuestion(history, title);
+  }
+  // Stage 4: Adaptive probe referencing candidate's prior response
+  const techMentioned = TECHNICAL_VOCAB.find((term) => String(lastAnswer).toLowerCase().includes(term));
+  if (techMentioned) {
+    return `Stage 4 (Adaptive Follow-Up): Earlier you mentioned "${techMentioned}". What happens under 10x concurrent load or partial network failure, and how would you monitor and recover without data loss?`;
+  }
+  return 'Stage 4 (Adaptive Follow-Up): Looking back at your previous answers, what single technical tradeoff or edge case would you redesign first for production scale and security?';
+}
 export function getNextInterviewQuestion(history = [], roleTitle = '') {
   const askedSet = new Set(
     (Array.isArray(history) ? history : []).map(normalizeAskedPrompt).filter(Boolean)
@@ -259,6 +288,7 @@ function buildLocalEvaluation({
         result: 'No measurable outcome or verification reported.'
       },
       verdict: 'Needs Elaboration — Incomplete Response',
+      redFlags: ['Incomplete answer (< 8 words)'],
       feedback:
         'Your response is too brief to score technical depth or STAR clarity. Provide concrete context, architecture choices, and measurable results (aim for 45–120 words).',
       nextQuestion
@@ -305,8 +335,18 @@ function buildLocalEvaluation({
   const tabSwitches = Number(proctoringFlags?.tab_switches || 0);
   const gazeDeviations = Number(proctoringFlags?.gaze_deviations || 0);
   const multiFaces = Number(proctoringFlags?.multiple_faces_detected || 0);
-  const totalFlags = tabSwitches + gazeDeviations + multiFaces * 2;
-  const proctoringPenalty = Math.min(12, totalFlags * 3);
+  const copyAttempts = Number(proctoringFlags?.copy_paste_attempts || 0);
+  const fullscreenExits = Number(proctoringFlags?.fullscreen_exits || 0);
+  const totalFlags = tabSwitches + gazeDeviations + multiFaces * 2 + copyAttempts + fullscreenExits;
+  const proctoringPenalty = Math.min(18, totalFlags * 3);
+
+  const redFlags = [];
+  if (tabSwitches > 0) redFlags.push(`${tabSwitches} tab switch(es) detected`);
+  if (multiFaces > 0) redFlags.push(`${multiFaces} multi-face alert(s) detected`);
+  if (copyAttempts > 0) redFlags.push(`${copyAttempts} copy/paste attempt(s) blocked`);
+  if (fullscreenExits > 0) redFlags.push(`${fullscreenExits} fullscreen exit(s) logged`);
+  if (resolvedFillers >= 5) redFlags.push(`High filler word count (${resolvedFillers})`);
+  if (wordCount < 25) redFlags.push('Brief answer lacking architectural depth');
 
   const compositeScore = clamp(
     roundOne(technicalScore * 0.4 + communicationScore * 0.3 + problemSolvingScore * 0.3 - proctoringPenalty)
@@ -358,6 +398,7 @@ function buildLocalEvaluation({
     problemSolvingScore,
     compositeScore,
     starBreakdown,
+    redFlags,
     verdict,
     feedback: feedbackParts.join(' '),
     nextQuestion
@@ -399,6 +440,7 @@ function validateGeminiPayload(raw, fallbackNextQuestion) {
       result: String(star.result || 'Outcome assessed by Gemini evaluator.')
     },
     verdict: String(raw.verdict || 'Evaluated via Gemini Gateway'),
+    redFlags: Array.isArray(raw.redFlags) ? raw.redFlags.map(String) : [],
     feedback: String(raw.feedback || 'Response evaluated successfully.'),
     nextQuestion: String(raw.nextQuestion || fallbackNextQuestion)
   };

@@ -124,11 +124,12 @@ export function BarChart({ data = [], series = [], height = 150 }) {
 }
 
 const RADAR_AXES = [
-  { label: 'ATS Match', keys: ['atsMatch', 'ats_match', 'ats_score', 'ats'] },
-  { label: 'Tech Depth', keys: ['techDepth', 'tech_depth', 'technical_score', 'technical'] },
-  { label: 'Communication', keys: ['communication', 'communication_score'] },
-  { label: 'Integrity', keys: ['integrity', 'integrity_score'] },
+  { label: 'Technical', keys: ['technical_score', 'techDepth', 'tech_depth', 'technical'] },
   { label: 'STAR Rigor', keys: ['starRigor', 'star_rigor', 'problem_solving_score', 'problemSolving', 'star'] },
+  { label: 'Communication', keys: ['communication', 'communication_score'] },
+  { label: 'Confidence', keys: ['confidence', 'confidence_score', 'ats_score', 'atsMatch'] },
+  { label: 'Gestures', keys: ['gestures', 'gesture_score', 'gesture_stability_pct'] },
+  { label: 'Integrity', keys: ['integrity', 'integrity_score'] },
 ]
 
 function resolveAxisScore(metrics, axisConfig, index) {
@@ -148,17 +149,18 @@ function resolveAxisScore(metrics, axisConfig, index) {
 }
 
 /**
- * 5-axis SVG Competency Radar plotting ATS Match, Tech Depth, Communication, Integrity, and STAR Rigor.
+ * 6-axis SVG Competency Radar plotting Technical, STAR Rigor, Communication, Confidence, Gestures, and Integrity.
  */
 export function CompetencyRadar({ metrics }) {
   const gradientId = useId()
   const cx = 165
   const cy = 136
-  const maxRadius = 78
+  const maxRadius = 76
   const rings = [20, 40, 60, 80, 100]
+  const axisList = Array.isArray(metrics) && metrics.length >= 5 ? metrics.map((_, i) => RADAR_AXES[i] || { label: `Axis ${i + 1}`, keys: [] }) : RADAR_AXES
 
-  const axes = RADAR_AXES.map((axisConfig, i) => {
-    const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / RADAR_AXES.length
+  const axes = axisList.map((axisConfig, i) => {
+    const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / axisList.length
     const score = resolveAxisScore(metrics, axisConfig, i)
     const r = (score / 100) * maxRadius
     const vx = cx + r * Math.cos(angle)
@@ -182,7 +184,7 @@ export function CompetencyRadar({ metrics }) {
 
   return (
     <div className="radar-container">
-      <svg className="radar-svg" viewBox="0 0 330 268" role="img" aria-label="5-Axis Competency Radar">
+      <svg className="radar-svg" viewBox="0 0 330 268" role="img" aria-label="6-Axis Competency Radar">
         <defs>
           <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.34" />
@@ -192,8 +194,8 @@ export function CompetencyRadar({ metrics }) {
 
         {rings.map((ringPct) => {
           const r = (ringPct / 100) * maxRadius
-          const ringPts = RADAR_AXES.map((_, i) => {
-            const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / RADAR_AXES.length
+          const ringPts = axisList.map((_, i) => {
+            const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / axisList.length
             return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`
           }).join(' ')
           return <polygon key={ringPct} points={ringPts} className="radar-grid-line" />

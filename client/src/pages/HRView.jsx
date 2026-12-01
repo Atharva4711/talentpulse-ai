@@ -666,6 +666,7 @@ export function HRView({
         sessions={sessions}
         onSaveEvaluation={onSaveEvaluation}
         onSaveSession={onSaveSession}
+        onRefreshData={onRefreshData}
         showToast={showToast}
       />
     )
