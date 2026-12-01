@@ -15,6 +15,9 @@ const JobOpening = require('../models/JobOpening');
 const Candidate = require('../models/Candidate');
 const Evaluation = require('../models/Evaluation');
 const OfficialLetter = require('../models/OfficialLetter');
+const AssessmentSubmission = require('../models/AssessmentSubmission');
+const InterviewSession = require('../models/InterviewSession');
+const Notification = require('../models/Notification');
 
 const MONGO_URI = process.env.MONGODB_URI || "";
 
@@ -37,6 +40,9 @@ const cleanAndSeed = async () => {
     await Candidate.deleteMany({});
     await Evaluation.deleteMany({});
     await OfficialLetter.deleteMany({});
+    await AssessmentSubmission.deleteMany({});
+    await InterviewSession.deleteMany({});
+    await Notification.deleteMany({});
     console.log('✅ Collections purged of messy test data.');
 
     // -------------------------------------------------------------
@@ -257,6 +263,26 @@ const cleanAndSeed = async () => {
         },
         acoustic_metrics: { average_wpm: 142, filler_words_count: 1, speech_confidence: 0.95 },
         verdict: 'Selected for Offer — Issue Corporate Offer Letter (12 LPA)'
+      },
+      {
+        evaluation_id: 'EVAL-303',
+        candidate_id: 'CAND-8922',
+        opening_id: 'JOB-POLY-02',
+        tenant_id: 'govt_polytechnic',
+        composite_score: 88.0,
+        technical_score: 90.0,
+        communication_score: 85.0,
+        problem_solving_score: 89.0,
+        integrity_score: 98,
+        proctoring_flags: { tab_switches: 0, gaze_deviations: 1, multiple_faces_detected: 0 },
+        star_breakdown: {
+          situation: 'Maintained institutional student portal APIs during semester registration load.',
+          task: 'Eliminated timeout bottlenecks on fee gateway callback verification.',
+          action: 'Introduced idempotency keys, Mongoose lean queries, and structured error retries.',
+          result: 'Zero duplicate fee receipts across 4,200+ diploma student transactions.'
+        },
+        acoustic_metrics: { average_wpm: 132, filler_words_count: 3, speech_confidence: 0.89 },
+        verdict: 'Recommended for Final Panel Review'
       }
     ];
 
@@ -298,6 +324,121 @@ const cleanAndSeed = async () => {
 
     await OfficialLetter.insertMany(letters);
     console.log(`✅ Seeded ${letters.length} Official Sealed Documents.`);
+
+    // -------------------------------------------------------------
+    // 6. SEED ASSESSMENT SUBMISSIONS, INTERVIEW SESSIONS & NOTIFICATIONS
+    // -------------------------------------------------------------
+    console.log('\n💻 [Step 7] Seeding Coding Assessments, Interview Sessions & Notifications...');
+    const submissions = [
+      {
+        submission_id: 'SUB-101',
+        candidate_id: 'CAND-8923',
+        opening_id: 'JOB-APEX-01',
+        tenant_id: 'apex_systems',
+        challenge_id: 'two-sum',
+        challenge_title: 'Two Sum Index Lookup',
+        language: 'javascript',
+        code_submitted: 'function twoSum(nums, target) { const seen = new Map(); for (let i = 0; i < nums.length; i++) { const comp = target - nums[i]; if (seen.has(comp)) return [seen.get(comp), i]; seen.set(nums[i], i); } return []; }',
+        tests_passed: 4,
+        tests_total: 4,
+        runtime_ms: 0.3,
+        cs_quiz_score: 100,
+        tab_switches: 0,
+        integrity_score: 100
+      },
+      {
+        submission_id: 'SUB-102',
+        candidate_id: 'CAND-8922',
+        opening_id: 'JOB-POLY-02',
+        tenant_id: 'govt_polytechnic',
+        challenge_id: 'valid-parentheses',
+        challenge_title: 'Balanced Bracket Validator',
+        language: 'javascript',
+        code_submitted: 'function isValid(s) { const stack = []; const pairs = { ")": "(", "]": "[", "}": "{" }; for (const ch of s) { if (ch in pairs) { if (stack.pop() !== pairs[ch]) return false; } else stack.push(ch); } return stack.length === 0; }',
+        tests_passed: 5,
+        tests_total: 5,
+        runtime_ms: 0.4,
+        cs_quiz_score: 75,
+        tab_switches: 0,
+        integrity_score: 100
+      }
+    ];
+    await AssessmentSubmission.insertMany(submissions);
+
+    const sessions = [
+      {
+        session_id: 'SES-201',
+        candidate_id: 'CAND-8921',
+        opening_id: 'JOB-POLY-01',
+        tenant_id: 'govt_polytechnic',
+        interview_token: 'TP-POLY-8921',
+        mode: 'ai_live',
+        status: 'completed',
+        ai_source: 'local-heuristic',
+        transcript: [
+          { speaker: 'ai', text: 'Explain how you optimize slow relational queries for a 100k-row student database.' },
+          { speaker: 'candidate', text: 'I first run EXPLAIN ANALYZE to inspect sequential scans, then add a composite B-Tree index on tenant and roll_no, cutting query latency from 450ms to 12ms.', wpm: 138, filler_count: 1, score: 94 }
+        ],
+        gaze_focus_pct: 96,
+        average_wpm: 138,
+        total_fillers: 2,
+        tab_switches: 0
+      },
+      {
+        session_id: 'SES-202',
+        candidate_id: 'CAND-8923',
+        opening_id: 'JOB-APEX-01',
+        tenant_id: 'apex_systems',
+        interview_token: 'TP-APEX-8923',
+        mode: 'ai_live',
+        status: 'completed',
+        ai_source: 'local-heuristic',
+        transcript: [
+          { speaker: 'ai', text: 'How do you scale real-time WebRTC signaling and MongoDB queries under concurrent load?' },
+          { speaker: 'candidate', text: 'We isolate tenant queries using Mongoose compound indexes and throttle WebSocket telemetry batches to 60 FPS with zero frame drops.', wpm: 142, filler_count: 1, score: 95 }
+        ],
+        gaze_focus_pct: 97,
+        average_wpm: 142,
+        total_fillers: 1,
+        tab_switches: 0
+      }
+    ];
+    await InterviewSession.insertMany(sessions);
+
+    const notifications = [
+      {
+        notification_id: 'NTF-001',
+        tenant_id: 'govt_polytechnic',
+        target_role: 'hr_recruiter',
+        candidate_id: 'CAND-8921',
+        title: 'Appointment Order Sealed',
+        message: 'Appointment Order LTR-POLY-2026-001 issued for Sarah Jones (Lecturer in IT).',
+        category: 'letter',
+        is_read: false
+      },
+      {
+        notification_id: 'NTF-002',
+        tenant_id: 'apex_systems',
+        target_role: 'hr_recruiter',
+        candidate_id: 'CAND-8923',
+        title: 'Top Candidate Evaluated',
+        message: 'Priya Sharma scored 95% composite and passed 4/4 coding test cases.',
+        category: 'evaluation',
+        is_read: false
+      },
+      {
+        notification_id: 'NTF-003',
+        tenant_id: 'govt_polytechnic',
+        target_role: 'hr_recruiter',
+        candidate_id: 'CAND-8922',
+        title: 'Evaluation Ready for Review',
+        message: 'Rohan Verma completed Junior ERP Developer evaluation (88% composite).',
+        category: 'evaluation',
+        is_read: false
+      }
+    ];
+    await Notification.insertMany(notifications);
+    console.log(`✅ Seeded ${submissions.length} Assessments, ${sessions.length} Interview Sessions, and ${notifications.length} Notifications.`);
 
     console.log('\n================================================================');
     console.log('🎉 [COMPLETE] MongoDB Atlas `talentpulse_db` is Clean & Production-Ready!');

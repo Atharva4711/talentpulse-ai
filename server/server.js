@@ -27,6 +27,9 @@ const JobOpening = require('./models/JobOpening');
 const Candidate = require('./models/Candidate');
 const Evaluation = require('./models/Evaluation');
 const OfficialLetter = require('./models/OfficialLetter');
+const AssessmentSubmission = require('./models/AssessmentSubmission');
+const InterviewSession = require('./models/InterviewSession');
+const Notification = require('./models/Notification');
 
 // Shared domain constants & helpers
 const VALID_OPENING_STATUSES = ['active', 'closed', 'draft'];
@@ -85,6 +88,30 @@ const buildUpsertUpdate = (body, idField, prefix, digits, extraExcludes = []) =>
 };
 
 const createCountMap = (keys) => keys.reduce((acc, key) => ({ ...acc, [key]: 0 }), {});
+
+const recordNotification = async ({
+  tenant_id = 'all',
+  target_role = 'hr_recruiter',
+  candidate_id = null,
+  title,
+  message,
+  category = 'system'
+}) => {
+  try {
+    await Notification.create({
+      notification_id: `NTF-${nextUniqueTimestamp().slice(-6)}`,
+      tenant_id,
+      target_role,
+      candidate_id,
+      title,
+      message,
+      category,
+      is_read: false
+    });
+  } catch (err) {
+    console.warn(`[Notification] Non-blocking insert skipped: ${err.message}`);
+  }
+};
 
 // -------------------------------------------------------------
 // 1. HEALTH & DATABASE STATUS ROUTE
@@ -296,6 +323,14 @@ app.post('/api/candidates', async (req, res) => {
       interview_token: trimString(req.body?.interview_token) || `TP-${ts.slice(-4)}`
     };
     const candidate = await Candidate.create(payload);
+    await recordNotification({
+      tenant_id: candidate.tenant_id,
+      target_role: 'hr_recruiter',
+      candidate_id: candidate.candidate_id,
+      title: 'New Candidate Application',
+      message: `${candidate.full_name} applied for ${candidate.opening_id} (ATS ${candidate.ats_score}%)`,
+      category: 'application'
+    });
     res.status(201).json({ success: true, data: candidate });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -375,6 +410,15 @@ app.post('/api/evaluations', async (req, res) => {
       { new: true, runValidators: true }
     );
 
+    await recordNotification({
+      tenant_id: evaluation.tenant_id,
+      target_role: 'hr_recruiter',
+      candidate_id: candidateId,
+      title: 'AI Evaluation Recorded',
+      message: `Evaluation ${evaluation.evaluation_id} saved (${evaluation.composite_score}% composite)`,
+      category: 'evaluation'
+    });
+
     res.status(201).json({ success: true, data: evaluation });
   } catch (err) {
     res.status(err.code === 11000 ? 409 : 400).json({ error: err.message });
@@ -449,6 +493,15 @@ app.post('/api/letters', async (req, res) => {
       );
     }
 
+    await recordNotification({
+      tenant_id: letter.tenant_id,
+      target_role: 'candidate',
+      candidate_id: candidateId,
+      title: 'Official Letter Issued',
+      message: `${letter.letter_type === 'appointment_order' ? 'Appointment Order' : 'Offer Letter'} (${letter.letter_id}) sealed for ${letter.candidate_name}`,
+      category: 'letter'
+    });
+
     res.status(201).json({ success: true, data: letter });
   } catch (err) {
     res.status(err.code === 11000 ? 409 : 400).json({ error: err.message });
@@ -456,14 +509,149 @@ app.post('/api/letters', async (req, res) => {
 });
 
 // -------------------------------------------------------------
-// 6. DASHBOARD ANALYTICS & SUMMARY ROUTE
+// 6. ASSESSMENT SUBMISSIONS, INTERVIEW SESSIONS & NOTIFICATIONS
+// -------------------------------------------------------------
+app.get('/api/assessments', async (req, res) => {
+  try {
+    const { tenant_id, candidate_id } = req.query;
+    const filter = {};
+    if (tenant_id) filter.tenant_id = tenant_id;
+    if (candidate_id) filter.candidate_id = candidate_id;
+
+    const submissions = await AssessmentSubmission.find(filter).sort({ createdAt: -1 });
+    res.json({ success: true, count: submissions.length, data: submissions });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/assessments', async (req, res) => {
+  try {
+    const payload = {
+      ...stripImmutableFields(req.body),
+      submission_id: trimString(req.body?.submission_id) || `SUB-${nextUniqueTimestamp().slice(-6)}`
+    };
+    const submission = await AssessmentSubmission.create(payload);
+    await recordNotification({
+      tenant_id: submission.tenant_id,
+      target_role: 'hr_recruiter',
+      candidate_id: submission.candidate_id,
+      title: 'Coding Assessment Submitted',
+      message: `${submission.challenge_title}: ${submission.tests_passed}/${submission.tests_total} tests passed (Integrity ${submission.integrity_score}%)`,
+      category: 'assessment'
+    });
+    res.status(201).json({ success: true, data: submission });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/sessions', async (req, res) => {
+  try {
+    const { tenant_id, candidate_id, status } = req.query;
+    const filter = {};
+    if (tenant_id) filter.tenant_id = tenant_id;
+    if (candidate_id) filter.candidate_id = candidate_id;
+    if (status) filter.status = status;
+
+    const sessions = await InterviewSession.find(filter).sort({ createdAt: -1 });
+    res.json({ success: true, count: sessions.length, data: sessions });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/sessions', async (req, res) => {
+  try {
+    const payload = {
+      ...stripImmutableFields(req.body),
+      session_id: trimString(req.body?.session_id) || `SES-${nextUniqueTimestamp().slice(-6)}`
+    };
+    const session = await InterviewSession.create(payload);
+    res.status(201).json({ success: true, data: session });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/sessions/:id', async (req, res) => {
+  try {
+    const updates = stripImmutableFields(req.body, ['session_id']);
+    const session = await InterviewSession.findOneAndUpdate(
+      { session_id: req.params.id },
+      updates,
+      { new: true, runValidators: true }
+    );
+    if (!session) return res.status(404).json({ error: 'Interview session not found' });
+    res.json({ success: true, data: session });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/notifications', async (req, res) => {
+  try {
+    const { tenant_id, target_role, unread_only } = req.query;
+    const filter = {};
+    if (tenant_id && tenant_id !== 'all') {
+      filter.tenant_id = { $in: [tenant_id, 'all'] };
+    }
+    if (target_role && target_role !== 'all') {
+      filter.target_role = { $in: [target_role, 'all'] };
+    }
+    if (unread_only === 'true') {
+      filter.is_read = false;
+    }
+
+    const notifications = await Notification.find(filter).sort({ createdAt: -1 }).limit(50);
+    res.json({ success: true, count: notifications.length, data: notifications });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/notifications/:id/read', async (req, res) => {
+  try {
+    const notification = await Notification.findOneAndUpdate(
+      { notification_id: req.params.id },
+      { is_read: true },
+      { new: true }
+    );
+    if (!notification) return res.status(404).json({ error: 'Notification not found' });
+    res.json({ success: true, data: notification });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/notifications/mark-all-read', async (req, res) => {
+  try {
+    const { tenant_id } = req.body || {};
+    const filter = tenant_id && tenant_id !== 'all' ? { tenant_id: { $in: [tenant_id, 'all'] } } : {};
+    const result = await Notification.updateMany({ ...filter, is_read: false }, { is_read: true });
+    res.json({ success: true, modified: result.modifiedCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// 7. DASHBOARD ANALYTICS & SUMMARY ROUTE
 // -------------------------------------------------------------
 app.get('/api/dashboard/summary', async (req, res) => {
   try {
     const tenantId = trimString(req.query.tenant_id);
     const filter = tenantId ? { tenant_id: tenantId } : {};
 
-    const [openingStats, candidateStats, evaluationStats, letterStats] = await Promise.all([
+    const [
+      openingStats,
+      candidateStats,
+      evaluationStats,
+      letterStats,
+      assessmentsCount,
+      sessionsCount,
+      unreadNotificationsCount
+    ] = await Promise.all([
       JobOpening.aggregate([
         { $match: filter },
         {
@@ -503,7 +691,13 @@ app.get('/api/dashboard/summary', async (req, res) => {
             sealed: { $sum: { $cond: ['$is_sealed', 1, 0] } }
           }
         }
-      ])
+      ]),
+      AssessmentSubmission.countDocuments(filter),
+      InterviewSession.countDocuments(filter),
+      Notification.countDocuments({
+        ...(tenantId ? { tenant_id: { $in: [tenantId, 'all'] } } : {}),
+        is_read: false
+      })
     ]);
 
     const tenantsToReport = tenantId ? [tenantId] : KNOWN_TENANTS;
@@ -592,6 +786,9 @@ app.get('/api/dashboard/summary', async (req, res) => {
           ...letterByType,
           by_type: letterByType
         },
+        assessments: { total: assessmentsCount },
+        sessions: { total: sessionsCount },
+        notifications: { unread: unreadNotificationsCount },
         by_tenant: byTenant
       }
     });
