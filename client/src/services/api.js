@@ -158,6 +158,32 @@ export const api = {
     return unwrapData(res);
   },
 
+  async createCandidatesBulk(candidates = []) {
+    try {
+      const res = await request('/candidates/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ candidates })
+      });
+      return unwrapArray(res);
+    } catch (err) {
+      // Graceful fallback when running against pre-bulk backend server revisions
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+        const created = [];
+        for (const item of candidates) {
+          const saved = await api.createCandidate(item);
+          created.push(saved);
+        }
+        return created;
+      }
+      throw err;
+    }
+  },
+
+  async getCandidateReport(candidateId) {
+    const res = await request(`/reports/candidate/${encodeURIComponent(candidateId)}`);
+    return unwrapData(res);
+  },
+
   async updateCandidateStatus(id, status) {
     const res = await request(`/candidates/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',

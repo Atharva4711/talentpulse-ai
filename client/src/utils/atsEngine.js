@@ -72,8 +72,8 @@ const SECTION_PATTERNS = [
 ];
 
 const STAR_PATTERNS = {
-  situation: /\b(during|while|at|served|system|platform|production|campus|under load|peak|legacy)\b/gi,
-  task: /\b(goal|objective|challenge|target|needed|required|constraint|ensure|stabilize|modernize)\b/gi,
+  situation: /\b(during|while|at|served|systems?|platforms?|production|enterprise|distributed|scalable|campus|under load|peak|legacy|across)\b/gi,
+  task: /\b(goal|objective|challenge|target|needed|required|constraint|ensure|stabilize|modernize|scale|reliability|performance|throughput|latency|security)\b/gi,
   action: /\b(architected|engineered|built|implemented|designed|optimized|containerized|automated|configured|integrated|created|maintained|developed)\b/gi,
   result: /\b(reduced|increased|improved|achieved|eliminated|cut|serving|uptime|latency|faster|zero|\d+%|\d+ms)\b/gi
 };
@@ -207,7 +207,7 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
 
   const formatScore = clamp(Math.round(rawFormatScore));
 
-  // 4. Composite ATS score
+  // 4. Composite ATS & Enterprise Framework scores
   const atsScore = clamp(
     Math.round(skillMatchPct * 0.5 + quantificationScore * 0.25 + formatScore * 0.25)
   );
@@ -227,7 +227,24 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
     coveragePct: Math.round((starBucketsPresent / 4) * 100)
   };
 
-  // 6. Red flags & targeted recommendations
+  // 6. Google XYZ Bullet Audit & Rewriter + Amazon STAR Score
+  const bulletAudit = auditAndRewriteBullets(safeText, jobOpening);
+  const strongBulletCount = bulletAudit.filter((b) => b.status === 'strong-xyz').length;
+  const weakBulletCount = bulletAudit.filter((b) => b.status === 'weak').length;
+  const bulletRatio = bulletAudit.length > 0 ? Math.round((strongBulletCount / bulletAudit.length) * 100) : quantificationScore;
+  const googleXyz = clamp(Math.round(quantificationScore * 0.55 + bulletRatio * 0.45));
+  const amazonStar = clamp(
+    Math.round(starSignals.coveragePct * 0.65 + Math.min(35, (situationCount + taskCount + actionCount + resultCount) * 3))
+  );
+
+  const frameworkScores = {
+    googleXyz,
+    amazonStar,
+    skillMatrix: skillMatchPct,
+    formatRigor: formatScore
+  };
+
+  // 7. Red flags & targeted recommendations
   const redFlags = [];
   const recommendations = [];
 
@@ -266,6 +283,20 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
     recommendations.push('Strong ATS alignment! Prepare concrete STAR stories around your quantified metrics for the live AI interview.');
   }
 
+  const hireSignal = computeHireSignal(atsScore);
+  const probeQuestions = generateCvProbeQuestions(
+    {
+      atsScore,
+      missingSkills,
+      matchedSkills,
+      detectedMetrics,
+      redFlags,
+      bulletAudit,
+      frameworkScores
+    },
+    jobOpening
+  );
+
   return {
     atsScore,
     skillMatchPct,
@@ -276,6 +307,429 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
     detectedMetrics,
     redFlags,
     recommendations,
-    starSignals
+    starSignals,
+    frameworkScores,
+    hireSignal,
+    bulletAudit,
+    strongBulletCount,
+    weakBulletCount,
+    probeQuestions
+  };
+}
+
+/**
+ * Maps CV ATS score (and optional live interview composite + integrity score) to FAANG Hire Signal.
+ * @param {number} atsScore
+ * @param {number|null} [evalScore]
+ * @param {number|null} [integrityScore]
+ */
+export function computeHireSignal(atsScore, evalScore = null, integrityScore = null) {
+  const cv = Number(atsScore) || 0;
+  let weighted = cv;
+
+  if (evalScore !== null && evalScore !== undefined && Number.isFinite(Number(evalScore))) {
+    const ev = Number(evalScore);
+    const integ =
+      integrityScore !== null && integrityScore !== undefined && Number.isFinite(Number(integrityScore))
+        ? Number(integrityScore)
+        : 92;
+    if (integ < 55) return 'No Hire';
+    weighted = Math.round(cv * 0.35 + ev * 0.5 + integ * 0.15);
+  }
+
+  if (weighted >= 84) return 'Strong Hire';
+  if (weighted >= 68) return 'Hire';
+  if (weighted >= 50) return 'Lean No';
+  return 'No Hire';
+}
+
+export function getHireSignalClass(signal = 'Hire') {
+  return String(signal || 'Hire').trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+function cleanBulletLine(line) {
+  return line
+    .replace(/^[\s•*\-–—\d.)]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hasMethodContext(bulletLower) {
+  return /\b(by|using|via|with|through|leveraging|built on|in)\b/.test(bulletLower);
+}
+
+function buildLocalXyzRewrite(bullet, targetSkills = []) {
+  const lower = bullet.toLowerCase();
+  let core = bullet
+    .replace(/^(responsible for|duties included|helped with|assisted with|worked on|tasked with)\s+/i, '')
+    .replace(/\.$/, '')
+    .trim();
+
+  if (!core) return '';
+  core = core.charAt(0).toLowerCase() + core.slice(1);
+
+  const verbMatch = ACTION_VERBS.find((v) => lower.startsWith(v));
+  const leadVerb = verbMatch
+    ? `${verbMatch.charAt(0).toUpperCase()}${verbMatch.slice(1)}`
+    : 'Engineered and delivered';
+
+  const hasMetric = new RegExp(METRIC_REGEX.source, 'i').test(bullet);
+  const metricClause = hasMetric ? '' : ' reducing turnaround/latency by [X%] across [N+] requests';
+  const stackHint = targetSkills.length > 0 ? targetSkills.slice(0, 2).join(' & ') : 'modular production architecture';
+  const methodClause = hasMethodContext(lower) ? '' : ` by implementing ${stackHint}`;
+
+  if (verbMatch) {
+    return `${bullet.replace(/\.$/, '')},${metricClause}${methodClause}.`.replace(', by ', ' by ');
+  }
+  return `${leadVerb} ${core},${metricClause}${methodClause}.`.replace(/,\s*\./g, '.');
+}
+
+/**
+ * Extracts resume achievement bullets, audits Google XYZ compliance, and generates upgraded XYZ rewrites.
+ * @param {string} resumeText
+ * @param {object} [jobOpening]
+ */
+export function auditAndRewriteBullets(resumeText = '', jobOpening = {}) {
+  const targetSkills = Array.isArray(jobOpening?.required_skills) ? jobOpening.required_skills : [];
+  const rawLines = String(resumeText || '').split(/\r?\n/);
+
+  const explicitBullets = rawLines
+    .filter((line) => /^\s*(?:[-•*–—]|\d+[.)])\s+/.test(line))
+    .map(cleanBulletLine)
+    .filter((line) => line.length >= 24 && !EMAIL_REGEX.test(line));
+
+  const fallbackSentences =
+    explicitBullets.length >= 2
+      ? []
+      : String(resumeText || '')
+          .split(/(?<=[.!?])\s+|\r?\n/)
+          .map(cleanBulletLine)
+          .filter(
+            (line) =>
+              line.length >= 34 &&
+              line.length <= 220 &&
+              !EMAIL_REGEX.test(line) &&
+              !/^(summary|experience|education|skills|projects|contact)\b/i.test(line)
+          );
+
+  const candidates = (explicitBullets.length > 0 ? explicitBullets : fallbackSentences).slice(0, 6);
+
+  return candidates.map((original) => {
+    const lower = original.toLowerCase();
+    const hasPassive = PASSIVE_PHRASES.some((p) => lower.includes(p));
+    const hasVerb = !hasPassive && ACTION_VERBS.some((v) => matchesTerm(lower, v));
+    const hasMetric = new RegExp(METRIC_REGEX.source, 'i').test(original);
+    const hasMethod = hasMethodContext(lower);
+
+    let status = 'weak';
+    if (hasVerb && hasMetric && !hasPassive) {
+      status = 'strong-xyz';
+    } else if ((hasVerb || hasMetric) && !hasPassive) {
+      status = 'partial';
+    }
+
+    return {
+      original,
+      hasVerb,
+      hasMetric,
+      hasMethod,
+      status,
+      rewritten:
+        status === 'strong-xyz'
+          ? original
+          : buildLocalXyzRewrite(original, targetSkills)
+    };
+  });
+}
+
+/**
+ * Upgrades weak/partial resume bullets into Google XYZ format using Gemini when API key is configured,
+ * with instant deterministic local XYZ fallback.
+ * @param {string} resumeText
+ * @param {object} [jobOpening]
+ */
+export async function rewriteBulletsWithAi(resumeText = '', jobOpening = {}) {
+  const baseAudit = auditAndRewriteBullets(resumeText, jobOpening);
+  if (baseAudit.length === 0) return [];
+
+  let apiKey = '';
+  try {
+    apiKey =
+      (typeof window !== 'undefined' && window.localStorage?.getItem('tp_gemini_api_key')) ||
+      '';
+  } catch {
+    apiKey = '';
+  }
+
+  if (!apiKey) {
+    return baseAudit;
+  }
+
+  const weakOrPartial = baseAudit.filter((b) => b.status !== 'strong-xyz').slice(0, 4);
+  if (weakOrPartial.length === 0) return baseAudit;
+
+  try {
+    const prompt = [
+      `Rewrite each resume bullet for role "${jobOpening?.title || 'Software Engineer'}" strictly using the Google XYZ formula:`,
+      '"Accomplished [X outcome] as measured by [Y metric], by doing [Z technical action]."',
+      'Preserve factual claims; if a number is absent use "[X%]" placeholder. Return strict JSON array of strings matching input order.',
+      JSON.stringify(weakOrPartial.map((b) => b.original))
+    ].join('\n');
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.3, responseMimeType: 'application/json' }
+        })
+      }
+    );
+
+    if (!response.ok) return baseAudit;
+    const data = await response.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+    const cleaned = raw.replace(/```json|```/g, '').trim();
+    const rewrites = JSON.parse(cleaned);
+    if (!Array.isArray(rewrites)) return baseAudit;
+
+    let idx = 0;
+    return baseAudit.map((entry) => {
+      if (entry.status === 'strong-xyz') return entry;
+      const aiLine = typeof rewrites[idx] === 'string' && rewrites[idx].trim() ? rewrites[idx].trim() : entry.rewritten;
+      idx += 1;
+      return { ...entry, rewritten: aiLine, aiEnhanced: true };
+    });
+  } catch {
+    return baseAudit;
+  }
+}
+
+/**
+ * Generates targeted HR & technical interview probes directly from CV skill gaps and unquantified claims.
+ * @param {object} analysis
+ * @param {object} [jobOpening]
+ */
+export function generateCvProbeQuestions(analysis = {}, jobOpening = {}) {
+  const probes = [];
+  const roleTitle = jobOpening?.title || 'this role';
+  const missing = Array.isArray(analysis.missingSkills) ? analysis.missingSkills : [];
+  const matched = Array.isArray(analysis.matchedSkills) ? analysis.matchedSkills : [];
+  const metrics = Array.isArray(analysis.detectedMetrics) ? analysis.detectedMetrics : [];
+  const weakBullets = Array.isArray(analysis.bulletAudit)
+    ? analysis.bulletAudit.filter((b) => b.status === 'weak')
+    : [];
+
+  if (missing.length > 0) {
+    probes.push(
+      `Your resume omits ${missing.slice(0, 2).join(' and ')}, which are core to ${roleTitle}. Walk through a production problem where you applied equivalent fundamentals or ramped up fast.`
+    );
+  }
+  if (weakBullets.length > 0) {
+    probes.push(
+      `Regarding "${weakBullets[0].original.slice(0, 72)}..." — what specific baseline vs. final metric (latency, error rate, cost, or throughput) changed because of your personal contribution?`
+    );
+  }
+  if (metrics.length > 0) {
+    probes.push(
+      `You reported impact metrics (${metrics.slice(0, 2).join(', ')}). How did you instrument and isolate your architecture's contribution versus external team changes?`
+    );
+  } else {
+    probes.push(
+      `None of your listed projects include quantified SLAs or throughput metrics. How would you benchmark and measure success after deploying a service for ${roleTitle}?`
+    );
+  }
+  if (matched.length > 0) {
+    probes.push(
+      `Deep-dive on ${matched[0]}: describe the hardest edge case, failure mode, or scaling bottleneck you diagnosed and fixed end to end.`
+    );
+  }
+  return probes.slice(0, 4);
+}
+
+/**
+ * Computes cohort percentile ranks across candidates for a given opening (or 'all').
+ * @param {Array} candidates
+ * @param {string} [openingId]
+ */
+export function computeCohortRanks(candidates = [], openingId = 'all') {
+  const pool = candidates.filter((c) => openingId === 'all' || c.opening_id === openingId);
+  if (pool.length === 0) return {};
+
+  const sortedScores = pool
+    .map((c) => Number(c.ats_score) || 0)
+    .sort((a, b) => b - a);
+
+  const byId = {};
+  pool.forEach((cand) => {
+    const score = Number(cand.ats_score) || 0;
+    const rank = sortedScores.indexOf(score) + 1;
+    const percentile =
+      pool.length === 1
+        ? 100
+        : Math.max(5, Math.min(99, Math.round(((pool.length - rank + 1) / pool.length) * 100)));
+    byId[cand.candidate_id] = {
+      rank,
+      cohortSize: pool.length,
+      percentile,
+      topLabel: `Top ${Math.max(1, 100 - percentile + (percentile === 100 ? 0 : 1))}%`
+    };
+  });
+  return byId;
+}
+
+/**
+ * Builds a unified Executive Recruiter Dossier brief shared by Reports Center and Candidate Dossier Modal.
+ * @param {object} params
+ */
+export function buildExecutiveBrief({
+  candidate,
+  job = null,
+  evaluation = null,
+  session = null,
+  cohortRank = null,
+}) {
+  if (!candidate) return null;
+
+  const atsScore = Math.round(Number(candidate.ats_score) || 0);
+  const evalScore =
+    evaluation && Number.isFinite(Number(evaluation.composite_score))
+      ? Math.round(Number(evaluation.composite_score))
+      : null;
+  const integrityScore =
+    evaluation && Number.isFinite(Number(evaluation.integrity_score))
+      ? Math.round(Number(evaluation.integrity_score))
+      : null;
+
+  const hireSignal =
+    candidate.hire_signal || computeHireSignal(atsScore, evalScore, integrityScore);
+
+  const storedFw = candidate.framework_scores || {};
+  const hasStoredFw =
+    Number.isFinite(Number(storedFw.google_xyz)) &&
+    Number(storedFw.google_xyz) > 0;
+
+  let computedAnalysis = null;
+  if (!hasStoredFw && candidate.resume_text) {
+    computedAnalysis = analyzeResumeAgainstJob(candidate.resume_text, job || {});
+  }
+
+  const reqSkills = Array.isArray(job?.required_skills) ? job.required_skills : [];
+  const candSkills = Array.isArray(candidate.extracted_skills)
+    ? candidate.extracted_skills
+    : [];
+  const candSet = new Set(candSkills.map((s) => String(s).trim().toLowerCase()));
+  const matchedSkills =
+    computedAnalysis?.matchedSkills ||
+    reqSkills.filter((s) => candSet.has(String(s).trim().toLowerCase()));
+  const missingSkills =
+    computedAnalysis?.missingSkills ||
+    reqSkills.filter((s) => !candSet.has(String(s).trim().toLowerCase()));
+
+  const skillMatrix = hasStoredFw
+    ? Math.round(Number(storedFw.skill_matrix) || 0)
+    : computedAnalysis?.frameworkScores?.skillMatrix ??
+      (reqSkills.length > 0
+        ? Math.round((matchedSkills.length / reqSkills.length) * 100)
+        : atsScore);
+
+  const frameworkScores = {
+    googleXyz: hasStoredFw
+      ? Math.round(Number(storedFw.google_xyz) || 0)
+      : computedAnalysis?.frameworkScores?.googleXyz ??
+        clamp(Math.round(atsScore * 0.92)),
+    amazonStar: hasStoredFw
+      ? Math.round(Number(storedFw.amazon_star) || 0)
+      : computedAnalysis?.frameworkScores?.amazonStar ??
+        clamp(
+          evaluation?.star_breakdown?.overall ?? Math.round(atsScore * 0.88 + 6)
+        ),
+    skillMatrix,
+    formatRigor: hasStoredFw
+      ? Math.round(Number(storedFw.format_rigor) || 0)
+      : computedAnalysis?.frameworkScores?.formatRigor ??
+        clamp(Math.round(atsScore * 0.95)),
+  };
+
+  const strengths = [];
+  if (atsScore >= 80) {
+    strengths.push(`High role-CV alignment (${atsScore}% ATS · ${frameworkScores.googleXyz}% Google XYZ rigor).`);
+  }
+  if (matchedSkills.length > 0) {
+    strengths.push(`Verified core stack proficiency: ${matchedSkills.slice(0, 4).join(', ')}.`);
+  }
+  if (evaluation && evalScore >= 75) {
+    strengths.push(
+      `Strong AI interview score (${evalScore}% composite, ${evaluation.technical_score}% technical).`
+    );
+  }
+  if (integrityScore !== null && integrityScore >= 90) {
+    strengths.push(`High proctoring integrity (${integrityScore}% trust score · clean telemetry).`);
+  }
+  if (strengths.length === 0) {
+    strengths.push(`Initial screening completed (${skillMatrix}% skill matrix alignment).`);
+  }
+
+  const risks = [];
+  if (missingSkills.length > 0) {
+    risks.push(`Missing ${missingSkills.length} required skill(s): ${missingSkills.join(', ')}.`);
+  }
+  if (frameworkScores.googleXyz < 65) {
+    risks.push(`Low Google XYZ impact score (${frameworkScores.googleXyz}%): resume lacks quantified metrics.`);
+  }
+  const tabSwitches = Number(session?.tab_switches) || 0;
+  if (tabSwitches > 0 || (integrityScore !== null && integrityScore < 85)) {
+    risks.push(
+      `Proctoring telemetry alerts: ${tabSwitches} tab switch(es), integrity ${integrityScore ?? 80}%.`
+    );
+  }
+  if (evaluation && Number(evaluation.technical_score) < 65) {
+    risks.push(`Technical depth scored ${evaluation.technical_score}% during live AI evaluation.`);
+  }
+  if (risks.length === 0) {
+    risks.push('No major screening or proctoring risks flagged at this stage.');
+  }
+
+  const storedProbes = candidate.cv_summary?.custom_probe_questions;
+  const probeQuestions =
+    Array.isArray(storedProbes) && storedProbes.length > 0
+      ? storedProbes
+      : generateCvProbeQuestions(
+          {
+            missingSkills,
+            matchedSkills,
+            detectedMetrics: computedAnalysis?.detectedMetrics || [],
+            bulletAudit: computedAnalysis?.bulletAudit || [],
+          },
+          job || {}
+        );
+
+  const percentile =
+    cohortRank?.percentile ??
+    (Number.isFinite(Number(storedFw.percentile_rank))
+      ? Math.round(Number(storedFw.percentile_rank))
+      : clamp(atsScore));
+
+  return {
+    hireSignal,
+    atsScore,
+    evalScore,
+    integrityScore,
+    frameworkScores,
+    matchedSkills,
+    missingSkills,
+    strengths: strengths.slice(0, 4),
+    risks: risks.slice(0, 4),
+    probeQuestions,
+    cohort: {
+      rank: cohortRank?.rank ?? 1,
+      cohortSize: cohortRank?.cohortSize ?? 1,
+      percentile,
+      topLabel:
+        cohortRank?.topLabel ||
+        `Top ${Math.max(1, 100 - percentile + (percentile === 100 ? 0 : 1))}%`,
+    },
   };
 }

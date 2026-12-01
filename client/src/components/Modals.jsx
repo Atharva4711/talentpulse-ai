@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { SAMPLE_RESUMES } from '../data/fallbackData.js'
 import { api } from '../services/api.js'
-import { analyzeResumeAgainstJob } from '../utils/atsEngine.js'
+import {
+  analyzeResumeAgainstJob,
+  buildExecutiveBrief,
+  computeCohortRanks,
+  getHireSignalClass,
+} from '../utils/atsEngine.js'
 import { CompetencyRadar } from './Charts.jsx'
 import { Icons } from './Icons.jsx'
 
@@ -581,6 +586,7 @@ export function ApplyJobModal({ isOpen, onClose, job, onSubmit, onScoreResume })
 function CandidateDossierContent({
   onClose,
   candidate,
+  candidates = [],
   evaluation,
   letter,
   session,
@@ -631,6 +637,27 @@ function CandidateDossierContent({
       integrity_score: evaluation?.integrity_score ?? 100,
     }),
     [evaluation, session]
+  )
+
+  const cohortRanks = useMemo(
+    () =>
+      computeCohortRanks(
+        Array.isArray(candidates) ? candidates : [],
+        candidate?.opening_id || 'all'
+      ),
+    [candidates, candidate?.opening_id]
+  )
+
+  const executiveBrief = useMemo(
+    () =>
+      buildExecutiveBrief({
+        candidate,
+        job,
+        evaluation,
+        session,
+        cohortRank: candidate?.candidate_id ? cohortRanks[candidate.candidate_id] : null,
+      }),
+    [candidate, job, evaluation, session, cohortRanks]
   )
 
   const handleStatusClick = async (nextStatus) => {
@@ -698,7 +725,7 @@ function CandidateDossierContent({
       busy={statusBusy || letterBusy}
       footer={
         <>
-          {activeTab === 'letter' && letter && (
+          {((activeTab === 'letter' && letter) || activeTab === 'executive') && (
             <button
               type="button"
               className="secondary-action-btn no-print"
@@ -733,6 +760,14 @@ function CandidateDossierContent({
         </button>
         <button
           type="button"
+          className={`modal-tab-btn ${activeTab === 'executive' ? 'active' : ''}`}
+          onClick={() => setActiveTab('executive')}
+        >
+          <Icons.BarChart size={15} />
+          <span>Executive Report</span>
+        </button>
+        <button
+          type="button"
           className={`modal-tab-btn ${activeTab === 'letter' ? 'active' : ''}`}
           onClick={() => setActiveTab('letter')}
         >
@@ -754,6 +789,16 @@ function CandidateDossierContent({
                   {formatStatusLabel(candidate.status || 'applied')}
                 </span>
                 <span className="match-score-badge">{atsScore}% ATS</span>
+                {executiveBrief && (
+                  <>
+                    <span className={`hire-signal-badge ${getHireSignalClass(executiveBrief.hireSignal)}`}>
+                      {executiveBrief.hireSignal}
+                    </span>
+                    <span className="skill-tag">
+                      {executiveBrief.cohort.topLabel} · #{executiveBrief.cohort.rank}/{executiveBrief.cohort.cohortSize}
+                    </span>
+                  </>
+                )}
               </div>
               <div className="c-role">
                 {candidate.email} · {candidate.phone}
@@ -1135,6 +1180,89 @@ function CandidateDossierContent({
             )}
           </>
         )}
+
+        {activeTab === 'executive' && executiveBrief && (
+          <div className="executive-report-sheet">
+            <div className="card-header-row" style={{ marginBottom: 0 }}>
+              <div>
+                <h3 className="card-title">Executive Recruiter Intelligence Brief</h3>
+                <p className="form-hint">
+                  {candidate.full_name} · {job?.title || candidate.opening_id} · Cohort {executiveBrief.cohort.topLabel} (Rank #{executiveBrief.cohort.rank} of {executiveBrief.cohort.cohortSize})
+                </p>
+              </div>
+              <span className={`hire-signal-badge ${getHireSignalClass(executiveBrief.hireSignal)}`}>
+                {executiveBrief.hireSignal}
+              </span>
+            </div>
+
+            <div className="framework-pillars-grid">
+              <div className="framework-pillar-card">
+                <span className="telemetry-label">Google XYZ Impact</span>
+                <span className="telemetry-value">{executiveBrief.frameworkScores.googleXyz}%</span>
+              </div>
+              <div className="framework-pillar-card">
+                <span className="telemetry-label">Amazon STAR Depth</span>
+                <span className="telemetry-value">{executiveBrief.frameworkScores.amazonStar}%</span>
+              </div>
+              <div className="framework-pillar-card">
+                <span className="telemetry-label">Role Skill Matrix</span>
+                <span className="telemetry-value">{executiveBrief.frameworkScores.skillMatrix}%</span>
+              </div>
+              <div className="framework-pillar-card">
+                <span className="telemetry-label">Format Rigor</span>
+                <span className="telemetry-value">{executiveBrief.frameworkScores.formatRigor}%</span>
+              </div>
+            </div>
+
+            {(candidate.cv_summary?.education || candidate.cv_summary?.experience_years !== undefined) && (
+              <div className="star-card">
+                <span className="star-card-label">Parsed Background Metadata</span>
+                <p className="star-card-text">
+                  {candidate.cv_summary?.experience_years !== undefined
+                    ? `Experience: ~${candidate.cv_summary.experience_years} yr(s)`
+                    : ''}
+                  {candidate.cv_summary?.experience_years !== undefined && candidate.cv_summary?.education
+                    ? ' · '
+                    : ''}
+                  {candidate.cv_summary?.education ? `Education: ${candidate.cv_summary.education}` : ''}
+                </p>
+              </div>
+            )}
+
+            <div className="dossier-grid-2">
+              <div className="star-card">
+                <span className="star-card-label" style={{ color: 'var(--green-text)' }}>
+                  Verified Strengths
+                </span>
+                <ul style={{ paddingLeft: 18, margin: '6px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
+                  {executiveBrief.strengths.map((item) => (
+                    <li key={item} style={{ marginBottom: 4 }}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="star-card">
+                <span className="star-card-label" style={{ color: 'var(--amber-text)' }}>
+                  Risk Flags & Watchouts
+                </span>
+                <ul style={{ paddingLeft: 18, margin: '6px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
+                  {executiveBrief.risks.map((item) => (
+                    <li key={item} style={{ marginBottom: 4 }}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="star-card">
+              <span className="star-card-label">CV-Gap Targeted Interview Probes</span>
+              <ol style={{ paddingLeft: 18, margin: '6px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
+                {executiveBrief.probeQuestions.map((q) => (
+                  <li key={q} style={{ marginBottom: 6 }}>{q}</li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        )}
       </div>
     </ModalShell>
   )
@@ -1148,6 +1276,7 @@ export function CandidateDossierModal({
   isOpen,
   onClose,
   candidate,
+  candidates = [],
   evaluation,
   letter,
   session,
@@ -1161,6 +1290,7 @@ export function CandidateDossierModal({
       key={candidate?.candidate_id || 'empty-dossier'}
       onClose={onClose}
       candidate={candidate}
+      candidates={candidates}
       evaluation={evaluation}
       letter={letter}
       session={session}

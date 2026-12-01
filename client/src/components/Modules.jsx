@@ -1,22 +1,30 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CODING_CHALLENGES,
   CS_QUIZ_BANK,
   SAMPLE_RESUMES,
 } from '../data/fallbackData.js'
-import { analyzeResumeAgainstJob } from '../utils/atsEngine.js'
+import {
+  analyzeResumeAgainstJob,
+  buildExecutiveBrief,
+  computeCohortRanks,
+  getHireSignalClass,
+  rewriteBulletsWithAi,
+} from '../utils/atsEngine.js'
 import { runCodingChallenge } from '../utils/codeRunner.js'
+import { extractCandidateProfile, parseResumeFile } from '../utils/resumeParser.js'
 import { CompetencyRadar } from './Charts.jsx'
 import { Icons } from './Icons.jsx'
 import { InterviewBotStudio } from './InterviewBotStudio.jsx'
-
-const EMAIL_EXTRACT_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/
-const PHONE_EXTRACT_REGEX = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?){1,2}\d{4,6}/
 
 function getTenantLabel(tenantId) {
   return tenantId === 'apex_systems'
     ? 'Apex Software Systems'
     : 'Government Polytechnic Institute (PCET)'
+}
+
+function getTenantShortLabel(tenantId) {
+  return tenantId === 'apex_systems' ? 'Apex Systems' : 'Govt Polytechnic'
 }
 
 function getAtsTierClass(score) {
@@ -48,16 +56,6 @@ function formatTestValue(value) {
     return JSON.stringify(value)
   } catch {
     return String(value)
-  }
-}
-
-function extractContactFromResume(text = '') {
-  const emailMatch = String(text).match(EMAIL_EXTRACT_REGEX)
-  const phoneMatch = String(text).match(PHONE_EXTRACT_REGEX)
-  const phoneDigits = phoneMatch ? phoneMatch[0].replace(/[^\d]/g, '') : ''
-  return {
-    email: emailMatch ? emailMatch[0] : '',
-    phone: phoneMatch && phoneDigits.length >= 10 ? phoneMatch[0].trim() : '',
   }
 }
 
@@ -128,6 +126,7 @@ function useTabSwitchProctor({ includeBlur = false, onViolation }) {
 export function AtsScannerPanel({
   openings = [],
   onSubmitCandidate,
+  onBulkSubmitCandidates,
   showToast,
   defaultCandidateName = '',
 }) {
@@ -135,14 +134,30 @@ export function AtsScannerPanel({
   const [selectedOpeningId, setSelectedOpeningId] = useState(
     () => safeOpenings[0]?.opening_id || ''
   )
+  const [scannerMode, setScannerMode] = useState('single') // 'single' | 'batch'
+  const [analysisView, setAnalysisView] = useState('overview') // 'overview' | 'rewriter'
   const [resumeText, setResumeText] = useState('')
   const [activeSampleId, setActiveSampleId] = useState('')
+  const [parsedFileInfo, setParsedFileInfo] = useState('')
+  const [parsingFile, setParsingFile] = useState(false)
   const [nameEdit, setNameEdit] = useState({ base: defaultCandidateName, value: null })
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
+  const [education, setEducation] = useState('')
+  const [experienceYears, setExperienceYears] = useState('')
+  const [aiBulletOverrides, setAiBulletOverrides] = useState(null)
+  const [rewritingAi, setRewritingAi] = useState(false)
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  // Multi-CV Batch & Blind Screening State
+  const [batchItems, setBatchItems] = useState([])
+  const [blindMode, setBlindMode] = useState(false)
+  const [batchParsing, setBatchParsing] = useState(false)
+  const [batchIngesting, setBatchIngesting] = useState(false)
+
   const fileInputRef = useRef(null)
+  const batchInputRef = useRef(null)
 
   const fullName =
     nameEdit.base === defaultCandidateName && nameEdit.value !== null
@@ -162,9 +177,30 @@ export function AtsScannerPanel({
     [resumeText, selectedJob]
   )
 
+  const displayedBullets = useMemo(
+    () => (Array.isArray(aiBulletOverrides) ? aiBulletOverrides : analysis.bulletAudit || []),
+    [aiBulletOverrides, analysis.bulletAudit]
+  )
+
+  const applyExtractedProfile = (text, fileName = '', presetName = '') => {
+    const profile = extractCandidateProfile(text, fileName)
+    const nextName = presetName || profile.full_name
+    if (nextName && (!fullName.trim() || !defaultCandidateName)) {
+      setNameEdit({ base: defaultCandidateName, value: nextName })
+    }
+    if (profile.email) setEmail(profile.email)
+    if (profile.phone) setPhone(profile.phone)
+    if (profile.education) setEducation(profile.education)
+    if (profile.experience_years !== null && profile.experience_years !== undefined) {
+      setExperienceYears(String(profile.experience_years))
+    }
+  }
+
   const handleLoadSample = (sample) => {
     setResumeText(sample.text)
     setActiveSampleId(sample.id)
+    setParsedFileInfo(`Benchmark Preset · ${sample.text.split(/\s+/).filter(Boolean).length} words`)
+    setAiBulletOverrides(null)
     setFormError('')
 
     if (
@@ -174,13 +210,7 @@ export function AtsScannerPanel({
       setSelectedOpeningId(sample.targetOpeningId)
     }
 
-    const extracted = extractContactFromResume(sample.text)
-    if (!fullName.trim() && sample.candidateName) {
-      setNameEdit({ base: defaultCandidateName, value: sample.candidateName })
-    }
-    if (extracted.email) setEmail(extracted.email)
-    if (extracted.phone) setPhone(extracted.phone)
-
+    applyExtractedProfile(sample.text, '', sample.candidateName || '')
     showToast?.(`Loaded ${sample.label}`, 'info')
   }
 
@@ -189,33 +219,94 @@ export function AtsScannerPanel({
     event.target.value = ''
     if (!file) return
 
-    const lowerName = file.name.toLowerCase()
-    if (!lowerName.endsWith('.txt') && !lowerName.endsWith('.md')) {
-      showToast?.('Please upload a .txt or .md resume file.', 'warning')
-      return
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      showToast?.('Resume file exceeds 2 MB limit.', 'warning')
+    if (file.size > 6 * 1024 * 1024) {
+      showToast?.('Resume file exceeds 6 MB limit.', 'warning')
       return
     }
 
     try {
-      const content = await file.text()
-      if (!content.trim()) {
-        showToast?.('The uploaded file is empty.', 'warning')
-        return
-      }
-      setResumeText(content)
+      setParsingFile(true)
+      const parsed = await parseResumeFile(file)
+      setResumeText(parsed.text)
       setActiveSampleId('')
+      setAiBulletOverrides(null)
       setFormError('')
+      setParsedFileInfo(
+        `${parsed.fileName} (${parsed.fileType.toUpperCase()}${parsed.pageCount ? ` · ${parsed.pageCount}p` : ''} · ${parsed.wordCount} words)`
+      )
+      applyExtractedProfile(parsed.text, parsed.fileName)
+      showToast?.(`Parsed ${parsed.fileName} (${parsed.wordCount} words)`, 'success')
+    } catch (err) {
+      showToast?.(err?.message || 'Unable to read the selected file.', 'error')
+    } finally {
+      setParsingFile(false)
+    }
+  }
 
-      const extracted = extractContactFromResume(content)
-      if (extracted.email && !email.trim()) setEmail(extracted.email)
-      if (extracted.phone && !phone.trim()) setPhone(extracted.phone)
+  const handleAiRewriteBullets = async () => {
+    if (!resumeText.trim()) {
+      showToast?.('Load or paste a resume first to rewrite bullets.', 'warning')
+      return
+    }
+    try {
+      setRewritingAi(true)
+      const enhanced = await rewriteBulletsWithAi(resumeText, selectedJob || {})
+      setAiBulletOverrides(enhanced)
+      const aiCount = enhanced.filter((b) => b.aiEnhanced).length
+      showToast?.(
+        aiCount > 0
+          ? `Upgraded ${aiCount} weak bullet(s) via Gemini Google XYZ engine`
+          : 'Generated deterministic Google XYZ bullet rewrites locally',
+        'success'
+      )
+    } finally {
+      setRewritingAi(false)
+    }
+  }
 
-      showToast?.(`Parsed ${file.name} (${countWords(content)} words)`, 'success')
+  const handleCopyBullet = async (text) => {
+    try {
+      await navigator.clipboard?.writeText(text)
+      showToast?.('Copied Google XYZ bullet to clipboard', 'info')
     } catch {
-      showToast?.('Unable to read the selected file.', 'error')
+      showToast?.('Clipboard unavailable in this browser context', 'warning')
+    }
+  }
+
+  const buildCandidateSubmissionPayload = ({
+    name,
+    mail,
+    tel,
+    edu,
+    expYrs,
+    rawText,
+    evalAnalysis,
+  }) => {
+    const expNum = Number.isFinite(Number(expYrs)) && expYrs !== '' ? Number(expYrs) : 0
+    return {
+      opening_id: selectedJob.opening_id,
+      tenant_id: selectedJob.tenant_id || 'govt_polytechnic',
+      full_name: name,
+      email: mail,
+      phone: tel,
+      extracted_skills: evalAnalysis.matchedSkills,
+      ats_score: evalAnalysis.atsScore,
+      hire_signal: evalAnalysis.hireSignal,
+      framework_scores: {
+        google_xyz: evalAnalysis.frameworkScores?.googleXyz ?? 0,
+        amazon_star: evalAnalysis.frameworkScores?.amazonStar ?? 0,
+        skill_matrix: evalAnalysis.frameworkScores?.skillMatrix ?? 0,
+        format_rigor: evalAnalysis.frameworkScores?.formatRigor ?? 0,
+      },
+      cv_summary: {
+        experience_years: expNum,
+        education: edu || '',
+        xyz_bullets_count: evalAnalysis.strongBulletCount ?? 0,
+        weak_bullets_count: evalAnalysis.weakBulletCount ?? 0,
+        custom_probe_questions: evalAnalysis.probeQuestions || [],
+      },
+      resume_text: String(rawText || '').slice(0, 6000),
+      status: 'applied',
     }
   }
 
@@ -226,30 +317,29 @@ export function AtsScannerPanel({
       return
     }
     if (!resumeText.trim()) {
-      setFormError('Paste resume text, upload a .txt/.md file, or load a benchmark preset.')
+      setFormError('Paste resume text, upload a .pdf/.docx/.txt/.md file, or load a preset.')
       return
     }
 
-    const extracted = extractContactFromResume(resumeText)
-    const resolvedName = fullName.trim() || defaultCandidateName.trim()
-    const resolvedEmail = email.trim() || extracted.email
-    const resolvedPhone = phone.trim() || extracted.phone
+    const profile = extractCandidateProfile(resumeText)
+    const resolvedName = fullName.trim() || defaultCandidateName.trim() || profile.full_name
+    const resolvedEmail = email.trim() || profile.email
+    const resolvedPhone = phone.trim() || profile.phone
 
     if (!resolvedName || !resolvedEmail || !resolvedPhone) {
       setFormError('Provide Full Name, Email, and Phone (10+ digits) to submit the application.')
       return
     }
 
-    const payload = {
-      opening_id: selectedJob.opening_id,
-      tenant_id: selectedJob.tenant_id || 'govt_polytechnic',
-      full_name: resolvedName,
-      email: resolvedEmail,
-      phone: resolvedPhone,
-      extracted_skills: analysis.matchedSkills,
-      ats_score: analysis.atsScore,
-      status: 'applied',
-    }
+    const payload = buildCandidateSubmissionPayload({
+      name: resolvedName,
+      mail: resolvedEmail,
+      tel: resolvedPhone,
+      edu: education.trim() || profile.education,
+      expYrs: experienceYears !== '' ? experienceYears : (profile.experience_years ?? 0),
+      rawText: resumeText,
+      evalAnalysis: analysis,
+    })
 
     try {
       setSubmitting(true)
@@ -257,11 +347,15 @@ export function AtsScannerPanel({
       await onSubmitCandidate?.(payload)
       setResumeText('')
       setActiveSampleId('')
+      setParsedFileInfo('')
+      setAiBulletOverrides(null)
       setNameEdit({ base: defaultCandidateName, value: null })
       setEmail('')
       setPhone('')
+      setEducation('')
+      setExperienceYears('')
       showToast?.(
-        `Application submitted for ${resolvedName} (${analysis.atsScore}% ATS Match)`,
+        `Application submitted for ${resolvedName} (${analysis.atsScore}% · ${analysis.hireSignal})`,
         'success'
       )
     } catch (err) {
@@ -273,10 +367,117 @@ export function AtsScannerPanel({
     }
   }
 
-  const atsSubMetrics = [
-    { label: 'Skill Match', value: `${analysis.skillMatchPct}%` },
-    { label: 'Quantification', value: `${analysis.quantificationScore}%` },
-    { label: 'Format Audit', value: `${analysis.formatScore}%` },
+  // Batch Multi-CV Handlers
+  const handleBatchFilesSelected = async (event) => {
+    const files = Array.from(event.target.files || [])
+    event.target.value = ''
+    if (files.length === 0) return
+
+    setBatchParsing(true)
+    const nextEntries = []
+    let failures = 0
+
+    for (const file of files.slice(0, 15)) {
+      try {
+        const parsed = await parseResumeFile(file)
+        nextEntries.push({
+          id: `BATCH-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          fileName: parsed.fileName,
+          text: parsed.text,
+          profile: parsed.profile,
+          wordCount: parsed.wordCount,
+        })
+      } catch {
+        failures += 1
+      }
+    }
+
+    if (nextEntries.length > 0) {
+      setBatchItems((prev) => [...nextEntries, ...prev])
+      showToast?.(
+        `Parsed ${nextEntries.length} CV(s)${failures > 0 ? ` (${failures} skipped)` : ''}`,
+        'success'
+      )
+    } else {
+      showToast?.('No valid PDF, DOCX, or TXT resumes were parsed in that selection.', 'warning')
+    }
+    setBatchParsing(false)
+  }
+
+  const handleLoadSampleBatch = () => {
+    const sampleBatch = SAMPLE_RESUMES.map((sample, idx) => ({
+      id: `SAMPLE-BATCH-${sample.id}-${idx}`,
+      fileName: `${(sample.candidateName || sample.label).replace(/\s+/g, '_')}.txt`,
+      text: sample.text,
+      profile: {
+        ...extractCandidateProfile(sample.text),
+        full_name: sample.candidateName || extractCandidateProfile(sample.text).full_name,
+      },
+      wordCount: sample.text.split(/\s+/).filter(Boolean).length,
+    }))
+    setBatchItems(sampleBatch)
+    showToast?.(`Loaded ${sampleBatch.length} benchmark CVs for batch ranking`, 'info')
+  }
+
+  const rankedBatchRows = useMemo(() => {
+    const evaluated = batchItems.map((item, idx) => {
+      const itemAnalysis = analyzeResumeAgainstJob(item.text, selectedJob || {})
+      const displayName = item.profile?.full_name || `Candidate ${idx + 1}`
+      return {
+        ...item,
+        displayName,
+        analysis: itemAnalysis,
+        ats_score: itemAnalysis.atsScore,
+        candidate_id: item.id,
+      }
+    })
+    evaluated.sort((a, b) => b.ats_score - a.ats_score)
+    const ranks = computeCohortRanks(evaluated, 'all')
+    return evaluated.map((row, idx) => ({
+      ...row,
+      rank: idx + 1,
+      cohort: ranks[row.id] || { rank: idx + 1, cohortSize: evaluated.length, percentile: 100, topLabel: 'Top 1%' },
+    }))
+  }, [batchItems, selectedJob])
+
+  const handleIngestBatch = async () => {
+    if (!selectedJob || rankedBatchRows.length === 0) return
+    const batchPayload = rankedBatchRows.map((row, idx) => {
+      const safeEmail =
+        row.profile?.email ||
+        `applicant.${Date.now().toString().slice(-4)}.${idx + 1}@talentpulse.local`
+      const safePhone = row.profile?.phone || `+91 98000 ${String(10000 + idx).slice(-5)}`
+      return buildCandidateSubmissionPayload({
+        name: row.displayName,
+        mail: safeEmail,
+        tel: safePhone,
+        edu: row.profile?.education || '',
+        expYrs: row.profile?.experience_years ?? 0,
+        rawText: row.text,
+        evalAnalysis: row.analysis,
+      })
+    })
+
+    try {
+      setBatchIngesting(true)
+      if (onBulkSubmitCandidates) {
+        await onBulkSubmitCandidates(batchPayload)
+      } else if (onSubmitCandidate) {
+        for (const item of batchPayload) {
+          await onSubmitCandidate(item)
+        }
+      }
+      setBatchItems([])
+    } finally {
+      setBatchIngesting(false)
+    }
+  }
+
+  const enterprisePillars = [
+    { label: 'Google XYZ', value: `${analysis.frameworkScores?.googleXyz ?? 0}%` },
+    { label: 'Amazon STAR', value: `${analysis.frameworkScores?.amazonStar ?? 0}%` },
+    { label: 'Skill Matrix', value: `${analysis.frameworkScores?.skillMatrix ?? 0}%` },
+    { label: 'Format Rigor', value: `${analysis.frameworkScores?.formatRigor ?? 0}%` },
   ]
 
   const starSignalMetrics = [
@@ -293,12 +494,29 @@ export function AtsScannerPanel({
       <div className="content-card" style={{ gap: 16 }}>
         <div className="card-header-row" style={{ marginBottom: 0 }}>
           <div>
-            <h2 className="card-title">ATS Resume Intelligence Scanner</h2>
+            <h2 className="card-title">Enterprise CV Intelligence & Screener</h2>
             <p className="form-hint">
-              Benchmark resume alignment against active multi-tenant roles with STAR signal extraction.
+              Hybrid evaluation powered by Google XYZ Impact, Amazon STAR Rigor, Role Skill Matrix, and real PDF/DOCX parsing.
             </p>
           </div>
-          <span className="status-badge active">Deterministic Engine</span>
+          <div className="filter-pills-group">
+            <button
+              type="button"
+              className={`filter-pill ${scannerMode === 'single' ? 'active' : ''}`}
+              onClick={() => setScannerMode('single')}
+            >
+              <Icons.FileText size={13} />
+              <span>Single CV Deep Scan</span>
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${scannerMode === 'batch' ? 'active' : ''}`}
+              onClick={() => setScannerMode('batch')}
+            >
+              <Icons.Users size={13} />
+              <span>Multi-CV Batch & Blind Ranker</span>
+            </button>
+          </div>
         </div>
 
         <div className="form-grid">
@@ -343,252 +561,563 @@ export function AtsScannerPanel({
             )}
           </div>
 
-          <div className="form-field form-field--full">
-            <div className="form-label" style={{ flexWrap: 'wrap' }}>
-              <label htmlFor="ats-resume-text">Resume Content (Paste or Upload .txt / .md)</label>
-              <div className="filter-pills-group">
-                {SAMPLE_RESUMES.map((sample) => (
-                  <button
-                    key={sample.id}
-                    type="button"
-                    className={`filter-pill ${activeSampleId === sample.id ? 'active' : ''}`}
-                    onClick={() => handleLoadSample(sample)}
-                  >
-                    <Icons.Sparkles size={12} />
-                    <span>{getSampleTierLabel(sample)}</span>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="secondary-action-btn"
-                  style={{ padding: '5px 11px', fontSize: 12 }}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Icons.FileText size={13} />
-                  <span>Upload .txt / .md</span>
-                </button>
-                {resumeText && (
+          {scannerMode === 'single' && (
+            <div className="form-field form-field--full">
+              <div className="form-label" style={{ flexWrap: 'wrap' }}>
+                <label htmlFor="ats-resume-text">
+                  Resume Content (Upload .pdf, .docx, .txt, .md or Paste Text)
+                  {parsedFileInfo ? ` — ${parsedFileInfo}` : ''}
+                </label>
+                <div className="filter-pills-group">
+                  {SAMPLE_RESUMES.map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      className={`filter-pill ${activeSampleId === sample.id ? 'active' : ''}`}
+                      onClick={() => handleLoadSample(sample)}
+                    >
+                      <Icons.Sparkles size={12} />
+                      <span>{getSampleTierLabel(sample)}</span>
+                    </button>
+                  ))}
                   <button
                     type="button"
                     className="secondary-action-btn"
                     style={{ padding: '5px 11px', fontSize: 12 }}
-                    onClick={() => {
-                      setResumeText('')
-                      setActiveSampleId('')
-                    }}
+                    disabled={parsingFile}
+                    onClick={() => fileInputRef.current?.click()}
                   >
-                    <Icons.X size={13} />
-                    <span>Clear</span>
+                    <Icons.FileText size={13} />
+                    <span>{parsingFile ? 'Parsing CV...' : 'Upload PDF / DOCX / TXT'}</span>
                   </button>
-                )}
-              </div>
-            </div>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".txt,.md,text/plain,text/markdown"
-              style={{ display: 'none' }}
-              onChange={handleFileUpload}
-            />
-
-            <textarea
-              id="ats-resume-text"
-              className="form-textarea"
-              style={{ minHeight: 190 }}
-              placeholder="Paste full resume text (Contact Header, Experience, Projects, Skills, Education) or click a benchmark preset above..."
-              value={resumeText}
-              onChange={(e) => {
-                setResumeText(e.target.value)
-                setActiveSampleId('')
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="dossier-grid-2">
-        <div className="content-card" style={{ gap: 14 }}>
-          <div className="ats-gauge-card">
-            <div className="ats-gauge-header">
-              <div>
-                <div className="card-title">Live ATS Compatibility Score</div>
-                <div className="form-hint">
-                  Weighted: 50% Skill Alignment · 25% Quantification · 25% Format
+                  {resumeText && (
+                    <button
+                      type="button"
+                      className="secondary-action-btn"
+                      style={{ padding: '5px 11px', fontSize: 12 }}
+                      onClick={() => {
+                        setResumeText('')
+                        setActiveSampleId('')
+                        setParsedFileInfo('')
+                        setAiBulletOverrides(null)
+                      }}
+                    >
+                      <Icons.X size={13} />
+                      <span>Clear</span>
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="ats-score-value">{analysis.atsScore}%</div>
-            </div>
 
-            <div className="ats-progress-track">
-              <div
-                className={`ats-progress-fill ${getAtsTierClass(analysis.atsScore)}`}
-                style={{ width: `${analysis.atsScore}%` }}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                style={{ display: 'none' }}
+                onChange={handleFileUpload}
+              />
+
+              <textarea
+                id="ats-resume-text"
+                className="form-textarea"
+                style={{ minHeight: 175 }}
+                placeholder="Drop or upload a .pdf / .docx resume above, click a benchmark preset, or paste full resume text..."
+                value={resumeText}
+                onChange={(e) => {
+                  setResumeText(e.target.value)
+                  setActiveSampleId('')
+                  setAiBulletOverrides(null)
+                }}
               />
             </div>
-
-            <div className="telemetry-grid">
-              {atsSubMetrics.map((item) => (
-                <div key={item.label} className="telemetry-card">
-                  <span className="telemetry-label">{item.label}</span>
-                  <span className="telemetry-value">{item.value}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="star-card">
-            <span className="star-card-label">
-              Matched Skills ({analysis.matchedSkills.length})
-            </span>
-            {analysis.matchedSkills.length > 0 ? (
-              <div className="tag-list" style={{ marginTop: 4 }}>
-                {analysis.matchedSkills.map((skill) => (
-                  <span key={`matched-${skill}`} className="tag-matched">
-                    <Icons.Check size={12} />
-                    {skill}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="star-card-text">No required skills matched yet.</p>
-            )}
-          </div>
-
-          <div className="star-card">
-            <span className="star-card-label">
-              Missing Skills ({analysis.missingSkills.length})
-            </span>
-            {analysis.missingSkills.length > 0 ? (
-              <div className="tag-list" style={{ marginTop: 4 }}>
-                {analysis.missingSkills.map((skill) => (
-                  <span key={`missing-${skill}`} className="tag-missing">
-                    {skill}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="star-card-text">All required skills covered for this role.</p>
-            )}
-          </div>
-        </div>
-
-        <div className="content-card" style={{ gap: 14 }}>
-          <div className="star-card">
-            <span className="star-card-label">
-              Detected STAR Metrics & Signals ({analysis.starSignals?.coveragePct ?? 0}% STAR Coverage)
-            </span>
-            {analysis.detectedMetrics.length > 0 ? (
-              <div className="tag-list" style={{ marginTop: 4 }}>
-                {analysis.detectedMetrics.map((metric) => (
-                  <span key={metric} className="tag-matched">
-                    {metric}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="star-card-text">
-                No quantified outcomes (%, ms, latency, user counts) detected yet.
-              </p>
-            )}
-            <div className="telemetry-grid" style={{ marginTop: 8 }}>
-              {starSignalMetrics.map((item) => (
-                <div key={item.label} className="telemetry-card">
-                  <span className="telemetry-label">{item.label}</span>
-                  <span className="telemetry-value">{item.value}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="star-card">
-            <span className="star-card-label">ATS Red Flags ({analysis.redFlags.length})</span>
-            {analysis.redFlags.length > 0 ? (
-              <ul style={{ paddingLeft: 18, margin: '4px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
-                {analysis.redFlags.map((flag) => (
-                  <li key={flag} style={{ color: 'var(--amber-text)', marginBottom: 4 }}>
-                    {flag}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="star-card-text" style={{ color: 'var(--green-text)' }}>
-                Zero structural or phrasing red flags detected.
-              </p>
-            )}
-          </div>
-
-          <div className="star-card">
-            <span className="star-card-label">Actionable Recommendations</span>
-            <ul style={{ paddingLeft: 18, margin: '4px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
-              {analysis.recommendations.map((rec) => (
-                <li key={rec} style={{ marginBottom: 4 }}>
-                  {rec}
-                </li>
-              ))}
-            </ul>
-          </div>
+          )}
         </div>
       </div>
 
-      <form className="content-card" style={{ gap: 14 }} onSubmit={handleSubmitApplication}>
-        <div className="card-header-row" style={{ marginBottom: 0 }}>
-          <div>
-            <h3 className="card-title">Submit Scored Application to Pipeline</h3>
-            <p className="form-hint">
-              Persist candidate contact profile, extracted skills, and live ATS score ({analysis.atsScore}%).
-            </p>
+      {scannerMode === 'batch' ? (
+        <div className="content-card" style={{ gap: 16 }}>
+          <div className="card-header-row" style={{ marginBottom: 0 }}>
+            <div>
+              <h3 className="card-title">Multi-CV Batch Auto-Ranker</h3>
+              <p className="form-hint">
+                Parse multiple PDF/DOCX/TXT CVs in one pass, rank by cohort percentile, and ingest shortlisted batches into Atlas.
+              </p>
+            </div>
+            <div className="filter-pills-group">
+              <button
+                type="button"
+                className={`filter-pill ${blindMode ? 'active' : ''}`}
+                onClick={() => setBlindMode((prev) => !prev)}
+              >
+                <Icons.Shield size={13} />
+                <span>{blindMode ? 'Blind Screening: ON' : 'Blind Screening: OFF'}</span>
+              </button>
+              <button
+                type="button"
+                className="secondary-action-btn"
+                onClick={handleLoadSampleBatch}
+              >
+                <Icons.Sparkles size={14} />
+                <span>Load 3 Benchmark Batch CVs</span>
+              </button>
+              <button
+                type="button"
+                className="primary-action-btn"
+                disabled={batchParsing}
+                onClick={() => batchInputRef.current?.click()}
+              >
+                <Icons.Plus size={15} />
+                <span>{batchParsing ? 'Parsing Files...' : 'Upload Multi-CVs'}</span>
+              </button>
+            </div>
           </div>
-          <button
-            type="submit"
-            className="primary-action-btn"
-            disabled={submitting || !selectedJob}
-          >
-            <Icons.Send size={15} />
-            <span>{submitting ? 'Submitting...' : 'Submit Scored Application'}</span>
-          </button>
-        </div>
 
-        {formError && <div className="form-error">{formError}</div>}
+          <input
+            ref={batchInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+            style={{ display: 'none' }}
+            onChange={handleBatchFilesSelected}
+          />
 
-        <div className="telemetry-grid">
-          <div className="form-field">
-            <label className="form-label" htmlFor="ats-cand-name">Full Name</label>
-            <input
-              id="ats-cand-name"
-              className="form-input"
-              type="text"
-              placeholder="e.g., Priya Sharma"
-              value={fullName}
-              onChange={(e) =>
-                setNameEdit({ base: defaultCandidateName, value: e.target.value })
-              }
-            />
-          </div>
-          <div className="form-field">
-            <label className="form-label" htmlFor="ats-cand-email">Email Address</label>
-            <input
-              id="ats-cand-email"
-              className="form-input"
-              type="email"
-              placeholder="priya.sharma@apex.internal"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label className="form-label" htmlFor="ats-cand-phone">Phone Number</label>
-            <input
-              id="ats-cand-phone"
-              className="form-input"
-              type="tel"
-              placeholder="+91 98112 33445"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-            />
-          </div>
+          {blindMode && (
+            <div className="blind-mode-banner">
+              <span>
+                <strong>Bias-Free Blind Screening Active:</strong> Candidate names, email addresses, phone numbers, and institutions are masked during ranking.
+              </span>
+              <span className="status-badge active">Unbiased Cohort View</span>
+            </div>
+          )}
+
+          {rankedBatchRows.length === 0 ? (
+            <div className="empty-state-box">
+              <Icons.Users size={24} />
+              <span>
+                Select multiple .pdf/.docx/.txt resumes or click &quot;Load 3 Benchmark Batch CVs&quot; to rank applicants side-by-side.
+              </span>
+            </div>
+          ) : (
+            <>
+              <div className="data-table-wrap">
+                <table className="custom-table">
+                  <thead>
+                    <tr>
+                      <th>Rank & Candidate</th>
+                      <th>ATS / Percentile</th>
+                      <th>Google XYZ / STAR</th>
+                      <th>Hire Signal</th>
+                      <th>Matched Stack</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rankedBatchRows.map((row) => {
+                      const shownName = blindMode
+                        ? `Applicant #${row.rank}`
+                        : row.displayName
+                      const shownSub = blindMode
+                        ? 'Identity masked (Blind mode)'
+                        : `${row.fileName} · ${row.profile?.email || 'No email'}`
+                      return (
+                        <tr key={row.id}>
+                          <td>
+                            <div className="candidate-mini-info">
+                              <div className="avatar-circle">#{row.rank}</div>
+                              <div>
+                                <div className="c-name">{shownName}</div>
+                                <div className="c-role">{shownSub}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <strong>{row.ats_score}%</strong>{' '}
+                            <span className="skill-tag">{row.cohort.topLabel}</span>
+                          </td>
+                          <td>
+                            {row.analysis.frameworkScores?.googleXyz ?? 0}% XYZ ·{' '}
+                            {row.analysis.frameworkScores?.amazonStar ?? 0}% STAR
+                          </td>
+                          <td>
+                            <span
+                              className={`hire-signal-badge ${getHireSignalClass(row.analysis.hireSignal)}`}
+                            >
+                              {row.analysis.hireSignal}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="tag-list">
+                              {row.analysis.matchedSkills.slice(0, 3).map((s) => (
+                                <span key={s} className="tag-matched">
+                                  {s}
+                                </span>
+                              ))}
+                              {row.analysis.missingSkills.length > 0 && (
+                                <span className="tag-missing">
+                                  -{row.analysis.missingSkills.length} gap(s)
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="secondary-action-btn"
+                              style={{ padding: '5px 10px', fontSize: 12 }}
+                              onClick={() =>
+                                setBatchItems((prev) => prev.filter((it) => it.id !== row.id))
+                              }
+                            >
+                              <Icons.X size={13} />
+                              <span>Remove</span>
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <button
+                  type="button"
+                  className="secondary-action-btn"
+                  onClick={() => setBatchItems([])}
+                >
+                  Clear Batch
+                </button>
+                <button
+                  type="button"
+                  className="primary-action-btn"
+                  disabled={batchIngesting || !selectedJob}
+                  onClick={handleIngestBatch}
+                >
+                  <Icons.Send size={15} />
+                  <span>
+                    {batchIngesting
+                      ? 'Ingesting Batch...'
+                      : `Ingest ${rankedBatchRows.length} Ranked CVs to Atlas`}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
-      </form>
+      ) : (
+        <>
+          <div className="dossier-grid-2">
+            <div className="content-card" style={{ gap: 14 }}>
+              <div className="ats-gauge-card">
+                <div className="ats-gauge-header">
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="card-title">Enterprise ATS Compatibility</span>
+                      <span className={`hire-signal-badge ${getHireSignalClass(analysis.hireSignal)}`}>
+                        {analysis.hireSignal}
+                      </span>
+                    </div>
+                    <div className="form-hint">
+                      Weighted: 50% Skill Matrix · 25% Google XYZ Impact · 25% Format Rigor
+                    </div>
+                  </div>
+                  <div className="ats-score-value">{analysis.atsScore}%</div>
+                </div>
+
+                <div className="ats-progress-track">
+                  <div
+                    className={`ats-progress-fill ${getAtsTierClass(analysis.atsScore)}`}
+                    style={{ width: `${analysis.atsScore}%` }}
+                  />
+                </div>
+
+                <div className="framework-pillars-grid">
+                  {enterprisePillars.map((item) => (
+                    <div key={item.label} className="framework-pillar-card">
+                      <span className="telemetry-label">{item.label}</span>
+                      <span className="telemetry-value">{item.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="star-card">
+                <span className="star-card-label">
+                  Matched Skills ({analysis.matchedSkills.length})
+                </span>
+                {analysis.matchedSkills.length > 0 ? (
+                  <div className="tag-list" style={{ marginTop: 4 }}>
+                    {analysis.matchedSkills.map((skill) => (
+                      <span key={`matched-${skill}`} className="tag-matched">
+                        <Icons.Check size={12} />
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="star-card-text">No required skills matched yet.</p>
+                )}
+              </div>
+
+              <div className="star-card">
+                <span className="star-card-label">
+                  Missing Skills ({analysis.missingSkills.length})
+                </span>
+                {analysis.missingSkills.length > 0 ? (
+                  <div className="tag-list" style={{ marginTop: 4 }}>
+                    {analysis.missingSkills.map((skill) => (
+                      <span key={`missing-${skill}`} className="tag-missing">
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="star-card-text">All required skills covered for this role.</p>
+                )}
+              </div>
+
+              <div className="star-card">
+                <span className="star-card-label">Auto-Generated CV-Gap Interview Probes</span>
+                <ol style={{ paddingLeft: 18, margin: '6px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
+                  {(analysis.probeQuestions || []).map((q) => (
+                    <li key={q} style={{ marginBottom: 5 }}>
+                      {q}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+
+            <div className="content-card" style={{ gap: 14 }}>
+              <div className="card-header-row" style={{ marginBottom: 0 }}>
+                <div className="filter-pills-group">
+                  <button
+                    type="button"
+                    className={`filter-pill ${analysisView === 'overview' ? 'active' : ''}`}
+                    onClick={() => setAnalysisView('overview')}
+                  >
+                    <Icons.Shield size={12} />
+                    <span>STAR & Risk Audit</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`filter-pill ${analysisView === 'rewriter' ? 'active' : ''}`}
+                    onClick={() => setAnalysisView('rewriter')}
+                  >
+                    <Icons.Sparkles size={12} />
+                    <span>AI Bullet-to-XYZ Rewriter ({displayedBullets.length})</span>
+                  </button>
+                </div>
+              </div>
+
+              {analysisView === 'overview' ? (
+                <>
+                  <div className="star-card">
+                    <span className="star-card-label">
+                      Detected STAR Metrics & Signals ({analysis.starSignals?.coveragePct ?? 0}% STAR Coverage)
+                    </span>
+                    {analysis.detectedMetrics.length > 0 ? (
+                      <div className="tag-list" style={{ marginTop: 4 }}>
+                        {analysis.detectedMetrics.map((metric) => (
+                          <span key={metric} className="tag-matched">
+                            {metric}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="star-card-text">
+                        No quantified outcomes (%, ms, latency, user counts) detected yet.
+                      </p>
+                    )}
+                    <div className="telemetry-grid" style={{ marginTop: 8 }}>
+                      {starSignalMetrics.map((item) => (
+                        <div key={item.label} className="telemetry-card">
+                          <span className="telemetry-label">{item.label}</span>
+                          <span className="telemetry-value">{item.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="star-card">
+                    <span className="star-card-label">ATS Red Flags ({analysis.redFlags.length})</span>
+                    {analysis.redFlags.length > 0 ? (
+                      <ul style={{ paddingLeft: 18, margin: '4px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
+                        {analysis.redFlags.map((flag) => (
+                          <li key={flag} style={{ color: 'var(--amber-text)', marginBottom: 4 }}>
+                            {flag}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="star-card-text" style={{ color: 'var(--green-text)' }}>
+                        Zero structural or phrasing red flags detected.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="star-card">
+                    <span className="star-card-label">Actionable Recommendations</span>
+                    <ul style={{ paddingLeft: 18, margin: '4px 0 0', fontSize: 12.5, lineHeight: 1.55 }}>
+                      {analysis.recommendations.map((rec) => (
+                        <li key={rec} style={{ marginBottom: 4 }}>
+                          {rec}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="card-header-row" style={{ marginBottom: 0 }}>
+                    <div>
+                      <span className="star-card-label">Google XYZ Impact Bullet Upgrades</span>
+                      <p className="form-hint">
+                        Formula: Accomplished [X outcome] as measured by [Y metric], by doing [Z action].
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary-action-btn"
+                      style={{ padding: '6px 11px', fontSize: 12 }}
+                      disabled={rewritingAi || !resumeText.trim()}
+                      onClick={handleAiRewriteBullets}
+                    >
+                      <Icons.Sparkles size={13} />
+                      <span>{rewritingAi ? 'Rewriting...' : 'Enhance with Gemini AI'}</span>
+                    </button>
+                  </div>
+
+                  {displayedBullets.length === 0 ? (
+                    <div className="empty-state-box">
+                      <span>Paste or upload a resume containing bullet points to generate Google XYZ rewrites.</span>
+                    </div>
+                  ) : (
+                    <div className="bullet-rewrite-list">
+                      {displayedBullets.map((item, idx) => (
+                        <div key={`${item.original.slice(0, 24)}-${idx}`} className="bullet-rewrite-card">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span
+                              className={`status-badge ${
+                                item.status === 'strong-xyz'
+                                  ? 'active'
+                                  : item.status === 'partial'
+                                  ? 'shortlisted'
+                                  : 'applied'
+                              }`}
+                            >
+                              {item.status === 'strong-xyz'
+                                ? 'Strong XYZ'
+                                : item.aiEnhanced
+                                ? 'Gemini XYZ Rewrite'
+                                : 'XYZ Suggested Upgrade'}
+                            </span>
+                            <button
+                              type="button"
+                              className="secondary-action-btn"
+                              style={{ padding: '4px 9px', fontSize: 11.5 }}
+                              onClick={() => handleCopyBullet(item.rewritten)}
+                            >
+                              Copy XYZ
+                            </button>
+                          </div>
+                          {item.status !== 'strong-xyz' && (
+                            <div className="bullet-before">{item.original}</div>
+                          )}
+                          <div className="bullet-after">{item.rewritten}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <form className="content-card" style={{ gap: 14 }} onSubmit={handleSubmitApplication}>
+            <div className="card-header-row" style={{ marginBottom: 0 }}>
+              <div>
+                <h3 className="card-title">Submit Scored Application to Pipeline</h3>
+                <p className="form-hint">
+                  Auto-extracted contact profile, parsed education/experience, framework scores ({analysis.atsScore}%), and hire signal ({analysis.hireSignal}).
+                </p>
+              </div>
+              <button
+                type="submit"
+                className="primary-action-btn"
+                disabled={submitting || !selectedJob}
+              >
+                <Icons.Send size={15} />
+                <span>{submitting ? 'Submitting...' : 'Submit Scored Application'}</span>
+              </button>
+            </div>
+
+            {formError && <div className="form-error">{formError}</div>}
+
+            <div className="telemetry-grid">
+              <div className="form-field">
+                <label className="form-label" htmlFor="ats-cand-name">Full Name</label>
+                <input
+                  id="ats-cand-name"
+                  className="form-input"
+                  type="text"
+                  placeholder="e.g., Priya Sharma"
+                  value={fullName}
+                  onChange={(e) =>
+                    setNameEdit({ base: defaultCandidateName, value: e.target.value })
+                  }
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="ats-cand-email">Email Address</label>
+                <input
+                  id="ats-cand-email"
+                  className="form-input"
+                  type="email"
+                  placeholder="priya.sharma@apex.internal"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="ats-cand-phone">Phone Number</label>
+                <input
+                  id="ats-cand-phone"
+                  className="form-input"
+                  type="tel"
+                  placeholder="+91 98112 33445"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="ats-cand-edu">Parsed Education</label>
+                <input
+                  id="ats-cand-edu"
+                  className="form-input"
+                  type="text"
+                  placeholder="e.g., B.Tech Computer Engineering"
+                  value={education}
+                  onChange={(e) => setEducation(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="ats-cand-exp">Experience (Years)</label>
+                <input
+                  id="ats-cand-exp"
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  max="45"
+                  placeholder="e.g., 3"
+                  value={experienceYears}
+                  onChange={(e) => setExperienceYears(e.target.value)}
+                />
+              </div>
+            </div>
+          </form>
+        </>
+      )}
     </div>
   )
 }
@@ -1186,6 +1715,7 @@ export function ReportsCenterPanel({
   openings = [],
   evaluations = [],
   letters = [],
+  sessions = [],
   onOpenDossier,
   showToast,
 }) {
@@ -1196,6 +1726,7 @@ export function ReportsCenterPanel({
     [evaluations]
   )
   const safeLetters = useMemo(() => (Array.isArray(letters) ? letters : []), [letters])
+  const safeSessions = useMemo(() => (Array.isArray(sessions) ? sessions : []), [sessions])
 
   const openingById = useMemo(
     () => new Map(safeOpenings.map((job) => [job.opening_id, job])),
@@ -1228,40 +1759,82 @@ export function ReportsCenterPanel({
     return map
   }, [safeLetters])
 
+  const sessionByCandidateId = useMemo(() => {
+    const map = new Map()
+    for (const ses of safeSessions) {
+      if (ses?.candidate_id && !map.has(ses.candidate_id)) {
+        map.set(ses.candidate_id, ses)
+      }
+    }
+    return map
+  }, [safeSessions])
+
+  const cohortRanks = useMemo(
+    () => computeCohortRanks(safeCandidates, 'all'),
+    [safeCandidates]
+  )
+
   const leaderboardRows = useMemo(() => {
     return safeCandidates
       .map((cand) => {
         const evaluation = evalByCandidateId.get(cand.candidate_id) || null
         const opening = openingById.get(cand.opening_id) || null
         const letter = letterByCandidateId.get(cand.candidate_id) || null
+        const session = sessionByCandidateId.get(cand.candidate_id) || null
+        const cohort = cohortRanks[cand.candidate_id] || null
+        const executive = buildExecutiveBrief({
+          candidate: cand,
+          job: opening,
+          evaluation,
+          session,
+          cohortRank: cohort,
+        })
         const rankScore = evaluation
           ? Number(evaluation.composite_score) || 0
           : (Number(cand.ats_score) || 0) * 0.5
-        return { cand, evaluation, opening, letter, rankScore }
+        return { cand, evaluation, opening, letter, session, cohort, executive, rankScore }
       })
       .sort((a, b) => b.rankScore - a.rankScore)
-  }, [safeCandidates, evalByCandidateId, openingById, letterByCandidateId])
+  }, [safeCandidates, evalByCandidateId, openingById, letterByCandidateId, sessionByCandidateId, cohortRanks])
 
   const [selectedCandidateId, setSelectedCandidateId] = useState('')
+  const [blindMode, setBlindMode] = useState(false)
 
-  const selectedRow = useMemo(
-    () =>
-      leaderboardRows.find((r) => r.cand.candidate_id === selectedCandidateId) ||
-      leaderboardRows.find((r) => r.evaluation) ||
-      leaderboardRows[0] ||
-      null,
-    [leaderboardRows, selectedCandidateId]
-  )
+  const selectedIndex = useMemo(() => {
+    if (leaderboardRows.length === 0) return -1
+    const idx = leaderboardRows.findIndex((r) => r.cand.candidate_id === selectedCandidateId)
+    if (idx !== -1) return idx
+    const evalIdx = leaderboardRows.findIndex((r) => r.evaluation)
+    return evalIdx !== -1 ? evalIdx : 0
+  }, [leaderboardRows, selectedCandidateId])
+
+  const selectedRow = selectedIndex >= 0 ? leaderboardRows[selectedIndex] : null
+
+  const getDisplayName = (cand, index) =>
+    blindMode ? `Applicant #${index + 1}` : cand.full_name
+
+  const getDisplaySub = (cand) =>
+    blindMode ? 'Identity masked (Blind Screening)' : `${cand.candidate_id} · ${cand.email}`
 
   const radarMetrics = useMemo(() => {
     if (!selectedRow) return {}
-    const { cand, evaluation } = selectedRow
+    const { cand, evaluation, session } = selectedRow
     return {
       ats_score: cand.ats_score ?? 0,
       technical_score: evaluation?.technical_score ?? 0,
       communication_score: evaluation?.communication_score ?? 0,
+      confidence_score:
+        evaluation?.confidence_score ??
+        (evaluation
+          ? Math.round((Number(evaluation?.acoustic_metrics?.speech_confidence) || 0.9) * 100)
+          : 0),
+      gesture_score:
+        evaluation?.gesture_score ??
+        session?.gesture_stability_pct ??
+        (evaluation ? 90 : 0),
       integrity_score: evaluation?.integrity_score ?? (evaluation ? 100 : 0),
-      problem_solving_score: evaluation?.problem_solving_score ?? 0,
+      problem_solving_score:
+        evaluation?.problem_solving_score ?? evaluation?.composite_score ?? 0,
     }
   }, [selectedRow])
 
@@ -1315,6 +1888,8 @@ export function ReportsCenterPanel({
       'tenant_id',
       'opening_title',
       'ats_score',
+      'hire_signal',
+      'cohort_percentile',
       'composite_score',
       'technical_score',
       'communication_score',
@@ -1323,14 +1898,16 @@ export function ReportsCenterPanel({
       'verdict',
     ]
 
-    const dataLines = leaderboardRows.map(({ cand, evaluation, opening }) =>
+    const dataLines = leaderboardRows.map(({ cand, evaluation, opening, executive }, idx) =>
       [
         cand.candidate_id || '',
-        cand.full_name || '',
-        cand.email || '',
+        blindMode ? `Applicant #${idx + 1}` : cand.full_name || '',
+        blindMode ? 'masked@blind-screen' : cand.email || '',
         cand.tenant_id || '',
         opening?.title || cand.opening_id || '',
         cand.ats_score ?? 0,
+        executive?.hireSignal || 'Hire',
+        executive?.cohort?.topLabel || '',
         evaluation?.composite_score ?? '',
         evaluation?.technical_score ?? '',
         evaluation?.communication_score ?? '',
@@ -1361,7 +1938,7 @@ export function ReportsCenterPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div className="kpi-grid">
+      <div className="kpi-grid no-print">
         {kpiCards.map((card) => (
           <div key={card.label} className="kpi-card">
             <div className={`kpi-icon-box kpi-icon-box--${card.tone}`}>{card.icon}</div>
@@ -1375,7 +1952,7 @@ export function ReportsCenterPanel({
         ))}
       </div>
 
-      <div className="filter-bar">
+      <div className="filter-bar no-print">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <label className="form-label" htmlFor="reports-cand-select" style={{ margin: 0 }}>
             5-Axis Competency Inspection:
@@ -1389,9 +1966,9 @@ export function ReportsCenterPanel({
             {leaderboardRows.length === 0 ? (
               <option value="">No candidates</option>
             ) : (
-              leaderboardRows.map(({ cand, evaluation }) => (
+              leaderboardRows.map(({ cand, evaluation }, idx) => (
                 <option key={cand.candidate_id} value={cand.candidate_id}>
-                  {cand.full_name} —{' '}
+                  {getDisplayName(cand, idx)} —{' '}
                   {evaluation
                     ? `${evaluation.composite_score}% Composite`
                     : `${cand.ats_score ?? 0}% ATS`}
@@ -1399,18 +1976,37 @@ export function ReportsCenterPanel({
               ))
             )}
           </select>
+
+          <button
+            type="button"
+            className={`filter-pill ${blindMode ? 'active' : ''}`}
+            onClick={() => setBlindMode((prev) => !prev)}
+          >
+            <Icons.Shield size={13} />
+            <span>{blindMode ? 'Blind Screening: ON' : 'Blind Screening: OFF'}</span>
+          </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {selectedRow && (
-            <button
-              type="button"
-              className="secondary-action-btn"
-              onClick={() => onOpenDossier?.(selectedRow.cand)}
-            >
-              <Icons.Eye size={15} />
-              <span>Open Candidate Dossier</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="secondary-action-btn"
+                onClick={() => window.print()}
+              >
+                <Icons.FileText size={15} />
+                <span>Print Executive Report</span>
+              </button>
+              <button
+                type="button"
+                className="secondary-action-btn"
+                onClick={() => onOpenDossier?.(selectedRow.cand)}
+              >
+                <Icons.Eye size={15} />
+                <span>Open Candidate Dossier</span>
+              </button>
+            </>
           )}
           <button type="button" className="primary-action-btn" onClick={handleExportCsv}>
             <Icons.Download size={15} />
@@ -1419,12 +2015,23 @@ export function ReportsCenterPanel({
         </div>
       </div>
 
+      {blindMode && (
+        <div className="blind-mode-banner no-print">
+          <span>
+            <strong>Bias-Free Blind Screening Enabled:</strong> Personal identifiers are masked across reports and CSV export so review focuses strictly on merit, framework scores, and cohort percentile.
+          </span>
+          <span className="status-badge active">Equal-Opportunity Audit</span>
+        </div>
+      )}
+
       {selectedRow ? (
         <div className="dossier-grid-2">
           <div className="content-card" style={{ gap: 12 }}>
             <div className="card-header-row" style={{ marginBottom: 0 }}>
               <div>
-                <h3 className="card-title">{selectedRow.cand.full_name} · Competency Radar</h3>
+                <h3 className="card-title">
+                  {getDisplayName(selectedRow.cand, selectedIndex)} · Competency Radar
+                </h3>
                 <p className="form-hint">
                   {selectedRow.opening?.title || selectedRow.cand.opening_id} ·{' '}
                   {getTenantLabel(selectedRow.cand.tenant_id)}
@@ -1437,13 +2044,27 @@ export function ReportsCenterPanel({
             <CompetencyRadar metrics={radarMetrics} />
           </div>
 
-          <div className="content-card" style={{ gap: 14 }}>
+          <div className="executive-report-sheet">
             <div className="ats-gauge-card">
               <div className="ats-gauge-header">
                 <div>
-                  <div className="card-title">Placement Readiness & Verdict</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="card-title">Executive Recruiter Dossier</span>
+                    {selectedRow.executive && (
+                      <span
+                        className={`hire-signal-badge ${getHireSignalClass(
+                          selectedRow.executive.hireSignal
+                        )}`}
+                      >
+                        {selectedRow.executive.hireSignal}
+                      </span>
+                    )}
+                    {selectedRow.cohort && (
+                      <span className="skill-tag">{selectedRow.cohort.topLabel} Cohort</span>
+                    )}
+                  </div>
                   <div className="form-hint">
-                    {selectedRow.evaluation?.verdict || 'Awaiting live AI interview evaluation'}
+                    {selectedRow.evaluation?.verdict || 'CV Enterprise Rubric · Awaiting live AI interview'}
                   </div>
                 </div>
                 <div className="ats-score-value">
@@ -1454,26 +2075,59 @@ export function ReportsCenterPanel({
               </div>
             </div>
 
-            <div className="telemetry-grid">
-              <div className="telemetry-card">
-                <span className="telemetry-label">ATS Score</span>
-                <span className="telemetry-value">
-                  {Math.round(Number(selectedRow.cand.ats_score) || 0)}%
-                </span>
+            {selectedRow.executive && (
+              <div className="framework-pillars-grid">
+                <div className="framework-pillar-card">
+                  <span className="telemetry-label">Google XYZ</span>
+                  <span className="telemetry-value">
+                    {selectedRow.executive.frameworkScores.googleXyz}%
+                  </span>
+                </div>
+                <div className="framework-pillar-card">
+                  <span className="telemetry-label">Amazon STAR</span>
+                  <span className="telemetry-value">
+                    {selectedRow.executive.frameworkScores.amazonStar}%
+                  </span>
+                </div>
+                <div className="framework-pillar-card">
+                  <span className="telemetry-label">Skill Matrix</span>
+                  <span className="telemetry-value">
+                    {selectedRow.executive.frameworkScores.skillMatrix}%
+                  </span>
+                </div>
+                <div className="framework-pillar-card">
+                  <span className="telemetry-label">Integrity</span>
+                  <span className="telemetry-value">
+                    {selectedRow.evaluation ? `${selectedRow.evaluation.integrity_score}%` : '—'}
+                  </span>
+                </div>
               </div>
-              <div className="telemetry-card">
-                <span className="telemetry-label">Technical</span>
-                <span className="telemetry-value">
-                  {selectedRow.evaluation ? `${selectedRow.evaluation.technical_score}%` : '—'}
-                </span>
+            )}
+
+            {selectedRow.executive && (
+              <div className="dossier-grid-2">
+                <div className="star-card">
+                  <span className="star-card-label" style={{ color: 'var(--green-text)' }}>
+                    Key Strengths
+                  </span>
+                  <ul style={{ paddingLeft: 16, margin: '4px 0 0', fontSize: 12, lineHeight: 1.5 }}>
+                    {selectedRow.executive.strengths.slice(0, 3).map((s) => (
+                      <li key={s}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="star-card">
+                  <span className="star-card-label" style={{ color: 'var(--amber-text)' }}>
+                    Watchouts & Risks
+                  </span>
+                  <ul style={{ paddingLeft: 16, margin: '4px 0 0', fontSize: 12, lineHeight: 1.5 }}>
+                    {selectedRow.executive.risks.slice(0, 3).map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
               </div>
-              <div className="telemetry-card">
-                <span className="telemetry-label">Integrity</span>
-                <span className="telemetry-value">
-                  {selectedRow.evaluation ? `${selectedRow.evaluation.integrity_score}%` : '—'}
-                </span>
-              </div>
-            </div>
+            )}
 
             <div className="star-card">
               <span className="star-card-label">Sealed Letters & Appointments Registry</span>
@@ -1481,7 +2135,7 @@ export function ReportsCenterPanel({
                 <p className="star-card-text">No official letters issued yet.</p>
               ) : (
                 <div className="test-case-list" style={{ marginTop: 4 }}>
-                  {safeLetters.map((ltr) => {
+                  {safeLetters.map((ltr, idx) => {
                     const matchedCand = safeCandidates.find(
                       (c) => c.candidate_id === ltr.candidate_id
                     )
@@ -1493,7 +2147,10 @@ export function ReportsCenterPanel({
                         onClick={() => matchedCand && onOpenDossier?.(matchedCand)}
                       >
                         <div>
-                          <strong>{ltr.candidate_name}</strong> · {ltr.designation}
+                          <strong>
+                            {blindMode ? `Applicant #${idx + 1}` : ltr.candidate_name}
+                          </strong>{' '}
+                          · {ltr.designation}
                         </div>
                         <span className="status-badge active">
                           {ltr.letter_type === 'appointment_order'
@@ -1520,7 +2177,7 @@ export function ReportsCenterPanel({
           <div>
             <h3 className="card-title">Placement & Evaluation Leaderboard</h3>
             <p className="form-hint">
-              Click any candidate row to open their complete intelligence dossier.
+              Click any candidate row to open their complete intelligence dossier and executive report.
             </p>
           </div>
           <span className="form-hint">{leaderboardRows.length} Candidate(s)</span>
@@ -1537,15 +2194,15 @@ export function ReportsCenterPanel({
                 <tr>
                   <th>Candidate</th>
                   <th>Role & Tenant</th>
-                  <th>ATS</th>
+                  <th>ATS / Percentile</th>
+                  <th>Hire Signal</th>
                   <th>Composite</th>
-                  <th>Tech / Comm / Integrity</th>
                   <th>Status</th>
                   <th>Official Letter</th>
                 </tr>
               </thead>
               <tbody>
-                {leaderboardRows.map(({ cand, evaluation, opening, letter }) => (
+                {leaderboardRows.map(({ cand, evaluation, opening, letter, cohort, executive }, idx) => (
                   <tr
                     key={cand.candidate_id}
                     style={{ cursor: 'pointer' }}
@@ -1560,12 +2217,12 @@ export function ReportsCenterPanel({
                   >
                     <td>
                       <div className="candidate-mini-info">
-                        <div className="avatar-circle">{getInitials(cand.full_name)}</div>
+                        <div className="avatar-circle">
+                          {blindMode ? `#${idx + 1}` : getInitials(cand.full_name)}
+                        </div>
                         <div>
-                          <div className="c-name">{cand.full_name}</div>
-                          <div className="c-role">
-                            {cand.candidate_id} · {cand.email}
-                          </div>
+                          <div className="c-name">{getDisplayName(cand, idx)}</div>
+                          <div className="c-role">{getDisplaySub(cand)}</div>
                         </div>
                       </div>
                     </td>
@@ -1576,17 +2233,24 @@ export function ReportsCenterPanel({
                     <td>
                       <span className="match-score-badge">
                         {Math.round(Number(cand.ats_score) || 0)}%
-                      </span>
+                      </span>{' '}
+                      {cohort && <span className="skill-tag">{cohort.topLabel}</span>}
+                    </td>
+                    <td>
+                      {executive ? (
+                        <span
+                          className={`hire-signal-badge ${getHireSignalClass(executive.hireSignal)}`}
+                        >
+                          {executive.hireSignal}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td>
                       <strong>
                         {evaluation ? `${evaluation.composite_score}%` : 'Pending'}
                       </strong>
-                    </td>
-                    <td>
-                      {evaluation
-                        ? `${evaluation.technical_score}% / ${evaluation.communication_score}% / ${evaluation.integrity_score}%`
-                        : '—'}
                     </td>
                     <td>
                       <span className={`status-badge ${cand.status || 'applied'}`}>

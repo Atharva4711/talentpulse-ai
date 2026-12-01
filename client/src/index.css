@@ -3024,12 +3024,159 @@ body {
     padding: 0;
     overflow: visible;
   }
-  .letter-sheet {
+  .letter-sheet,
+  .executive-report-sheet {
     box-shadow: none;
     break-inside: avoid;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 }
+
+/* Enterprise CV Screening, Hire Signal & Executive Dossier Styles */
+.hire-signal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.hire-signal-badge.strong-hire {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.hire-signal-badge.hire {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4338ca;
+  border: 1px solid rgba(99, 102, 241, 0.32);
+}
+
+.hire-signal-badge.lean-no {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.hire-signal-badge.no-hire {
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.32);
+}
+
+[data-theme='dark'] .hire-signal-badge.strong-hire {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+[data-theme='dark'] .hire-signal-badge.hire {
+  background: rgba(99, 102, 241, 0.22);
+  color: #a5b4fc;
+}
+
+[data-theme='dark'] .hire-signal-badge.lean-no {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+[data-theme='dark'] .hire-signal-badge.no-hire {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+.framework-pillars-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.framework-pillar-card {
+  background: var(--bg-soft, #f8fafc);
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+[data-theme='dark'] .framework-pillar-card {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
+.bullet-rewrite-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bullet-rewrite-card {
+  border: 1px solid var(--border-light);
+  background: var(--bg-soft, #f8fafc);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-theme='dark'] .bullet-rewrite-card {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
+.bullet-before {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.bullet-after {
+  font-size: 12.5px;
+  color: var(--text-main);
+  font-weight: 500;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.08);
+  border-left: 3px solid #10b981;
+}
+
+.blind-mode-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(99, 102, 241, 0.09);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  color: var(--text-main);
+  font-size: 12.5px;
+}
+
+.executive-report-sheet {
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--card-bg, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-theme='dark'] .executive-report-sheet {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
 
 

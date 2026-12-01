@@ -234,6 +234,35 @@ export default function App() {
     }
   }
 
+  const handleBulkSaveApplications = async (candidatesList = []) => {
+    if (!Array.isArray(candidatesList) || candidatesList.length === 0) return []
+    try {
+      const created = await api.createCandidatesBulk(candidatesList)
+      const createdList = Array.isArray(created) ? created : []
+      setCandidates((prev) => [...createdList, ...prev])
+      showToast(`Ingested ${createdList.length} ranked candidate(s) into TalentPulse pipeline`)
+      return createdList
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        const localBatch = candidatesList.map((item, idx) => ({
+          ...item,
+          candidate_id:
+            item.candidate_id ||
+            `CAND-${Date.now().toString().slice(-4)}${idx}`,
+          interview_token:
+            item.interview_token ||
+            `TP-${Date.now().toString().slice(-3)}${idx}`,
+          createdAt: new Date().toISOString(),
+        }))
+        setCandidates((prev) => [...localBatch, ...prev])
+        showToast(`Ingested ${localBatch.length} batch candidate(s) locally`, 'warning')
+        return localBatch
+      }
+      showToast(err.message || 'Failed to ingest batch applications', 'error')
+      throw err
+    }
+  }
+
   const handleQuickStatusChange = async (candidateId, nextStatus) => {
     try {
       const updated = await api.updateCandidateStatus(candidateId, nextStatus)
@@ -654,6 +683,7 @@ export default function App() {
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onQuickStatusChange={handleQuickStatusChange}
               onSaveApplication={handleSaveApplication}
+              onBulkSubmitCandidates={handleBulkSaveApplications}
               onSaveEvaluation={handleSaveEvaluation}
               onSaveSession={handleSaveSession}
               onMarkNotificationRead={handleMarkNotificationRead}
@@ -749,6 +779,7 @@ export default function App() {
         isOpen={Boolean(dossierCandidate)}
         onClose={() => setDossierCandidateId('')}
         candidate={dossierCandidate}
+        candidates={candidates}
         evaluation={dossierEvaluation}
         letter={dossierLetter}
         session={dossierSession}

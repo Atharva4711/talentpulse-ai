@@ -95,6 +95,7 @@ export function HRView({
   onOpenDossier,
   onQuickStatusChange,
   onSaveApplication,
+  onBulkSubmitCandidates,
   onSaveEvaluation,
   onSaveSession,
   onMarkNotificationRead,
@@ -653,6 +654,7 @@ export function HRView({
       <AtsScannerPanel
         openings={openings}
         onSubmitCandidate={onSaveApplication}
+        onBulkSubmitCandidates={onBulkSubmitCandidates}
         showToast={showToast}
       />
     )
@@ -679,6 +681,7 @@ export function HRView({
         openings={openings}
         evaluations={tenantEvaluations}
         letters={tenantLetters}
+        sessions={sessions}
         onOpenDossier={onOpenDossier}
         showToast={showToast}
       />
