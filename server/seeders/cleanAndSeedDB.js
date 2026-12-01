@@ -186,7 +186,16 @@ const cleanAndSeed = async () => {
         extracted_skills: ['Python', 'Database Management', 'Data Structures', 'PostgreSQL'],
         ats_score: 94.5,
         status: 'shortlisted',
-        interview_token: 'TP-POLY-8921'
+        interview_token: 'TP-POLY-8921',
+        hire_signal: 'Strong Hire',
+        framework_scores: { google_xyz: 93, amazon_star: 94, skill_matrix: 95, format_rigor: 96, percentile_rank: 95 },
+        cv_summary: {
+          experience_years: 4,
+          education: 'M.Tech / B.E. Information Technology',
+          xyz_bullets_count: 5,
+          weak_bullets_count: 0,
+          custom_probe_questions: ['How do you mentor diploma students on Linux shell automation and lab debugging?']
+        }
       },
       {
         candidate_id: 'CAND-8922',
@@ -199,7 +208,16 @@ const cleanAndSeed = async () => {
         extracted_skills: ['React', 'Node.js', 'Express', 'MongoDB'],
         ats_score: 91.0,
         status: 'evaluated',
-        interview_token: 'TP-POLY-8922'
+        interview_token: 'TP-POLY-8922',
+        hire_signal: 'Strong Hire',
+        framework_scores: { google_xyz: 88, amazon_star: 89, skill_matrix: 94, format_rigor: 90, percentile_rank: 85 },
+        cv_summary: {
+          experience_years: 2,
+          education: 'Diploma + B.E. Computer Engineering',
+          xyz_bullets_count: 4,
+          weak_bullets_count: 1,
+          custom_probe_questions: ['Walk through your idempotency strategy for concurrent ERP fee payments.']
+        }
       },
       {
         candidate_id: 'CAND-8923',
@@ -212,7 +230,16 @@ const cleanAndSeed = async () => {
         extracted_skills: ['React', 'Node.js', 'Express', 'MongoDB', 'Docker'],
         ats_score: 96.0,
         status: 'shortlisted',
-        interview_token: 'TP-APEX-8923'
+        interview_token: 'TP-APEX-8923',
+        hire_signal: 'Strong Hire',
+        framework_scores: { google_xyz: 96, amazon_star: 95, skill_matrix: 100, format_rigor: 94, percentile_rank: 99 },
+        cv_summary: {
+          experience_years: 3,
+          education: 'B.Tech Computer Science',
+          xyz_bullets_count: 6,
+          weak_bullets_count: 0,
+          custom_probe_questions: ['How would you isolate WebRTC signaling rooms across multi-tenant Docker containers?']
+        }
       }
     ];
 

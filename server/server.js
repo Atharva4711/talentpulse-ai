@@ -337,6 +337,131 @@ app.post('/api/candidates', async (req, res) => {
   }
 });
 
+app.post('/api/candidates/bulk', async (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.candidates) ? req.body.candidates : [];
+    if (items.length === 0) {
+      return res.status(400).json({ error: 'candidates array must not be empty' });
+    }
+
+    const sortedByAts = [...items].sort((a, b) => (Number(b.ats_score) || 0) - (Number(a.ats_score) || 0));
+    const total = sortedByAts.length;
+    const prepared = sortedByAts.map((item, idx) => {
+      const ts = nextUniqueTimestamp();
+      const ats = Number(item.ats_score) || 0;
+      const percentile = total > 1 ? Math.round(((total - idx) / total) * 100) : Math.min(99, Math.max(50, Math.round(ats)));
+      const hireSignal = item.hire_signal || (ats >= 85 ? 'Strong Hire' : ats >= 70 ? 'Hire' : ats >= 50 ? 'Lean No' : 'No Hire');
+      return {
+        ...stripImmutableFields(item),
+        candidate_id: trimString(item.candidate_id) || `CAND-${ts.slice(-5)}`,
+        interview_token: trimString(item.interview_token) || `TP-${ts.slice(-4)}`,
+        hire_signal: hireSignal,
+        framework_scores: {
+          google_xyz: item.framework_scores?.google_xyz ?? Math.round(ats),
+          amazon_star: item.framework_scores?.amazon_star ?? Math.round(ats * 0.95),
+          skill_matrix: item.framework_scores?.skill_matrix ?? Math.round(ats),
+          format_rigor: item.framework_scores?.format_rigor ?? 85,
+          percentile_rank: item.framework_scores?.percentile_rank ?? percentile
+        }
+      };
+    });
+
+    const created = await Candidate.insertMany(prepared);
+    const firstTenant = created[0]?.tenant_id || 'all';
+    await recordNotification({
+      tenant_id: firstTenant,
+      target_role: 'hr_recruiter',
+      candidate_id: created[0]?.candidate_id || null,
+      title: 'Batch CV Screening Completed',
+      message: `Ranked & ingested ${created.length} candidates (Top: ${created[0]?.full_name} at ${created[0]?.ats_score}% ATS).`,
+      category: 'application'
+    });
+
+    res.status(201).json({ success: true, count: created.length, data: created });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/reports/candidate/:candidateId', async (req, res) => {
+  try {
+    const cid = req.params.candidateId;
+    const candidate = await Candidate.findOne({ candidate_id: cid });
+    if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
+
+    const [opening, evaluation, assessments, session, letter, cohort] = await Promise.all([
+      JobOpening.findOne({ opening_id: candidate.opening_id }),
+      Evaluation.findOne({ candidate_id: cid }),
+      AssessmentSubmission.find({ candidate_id: cid }).sort({ createdAt: -1 }),
+      InterviewSession.findOne({ candidate_id: cid }).sort({ createdAt: -1 }),
+      OfficialLetter.findOne({ candidate_id: cid }),
+      Candidate.find({ tenant_id: candidate.tenant_id }).select('candidate_id ats_score')
+    ]);
+
+    const cohortSize = cohort.length || 1;
+    const belowOrEqual = cohort.filter((c) => (Number(c.ats_score) || 0) <= (Number(candidate.ats_score) || 0)).length;
+    const atsPercentile = Math.round((belowOrEqual / cohortSize) * 100);
+    const overallScore = evaluation
+      ? Math.round((Number(candidate.ats_score) * 0.3 + Number(evaluation.composite_score) * 0.7) * 10) / 10
+      : Number(candidate.ats_score) || 0;
+
+    const hireSignal =
+      overallScore >= 85 && (evaluation?.integrity_score ?? 100) >= 80
+        ? 'Strong Hire'
+        : overallScore >= 72
+          ? 'Hire'
+          : overallScore >= 55
+            ? 'Lean No'
+            : 'No Hire';
+
+    const strengths = [];
+    const risks = [];
+    if ((candidate.ats_score || 0) >= 85) strengths.push(`High JD alignment (${candidate.ats_score}% ATS, ${atsPercentile}th percentile)`);
+    if ((evaluation?.technical_score || 0) >= 85) strengths.push(`Strong technical depth (${evaluation.technical_score}%)`);
+    if ((evaluation?.integrity_score ?? 100) >= 95) strengths.push('Clean proctoring integrity');
+    if (assessments.some((a) => a.tests_passed === a.tests_total && a.tests_total > 0)) {
+      strengths.push('Passed 100% of algorithmic coding test cases');
+    }
+
+    const reqSkills = Array.isArray(opening?.required_skills) ? opening.required_skills : [];
+    const candSet = new Set((candidate.extracted_skills || []).map((s) => s.toLowerCase()));
+    const missingSkills = reqSkills.filter((s) => !candSet.has(s.toLowerCase()));
+    if (missingSkills.length > 0) risks.push(`Missing role skills: ${missingSkills.join(', ')}`);
+    if (Array.isArray(evaluation?.red_flags) && evaluation.red_flags.length > 0) {
+      risks.push(...evaluation.red_flags);
+    }
+
+    const recommendedProbes =
+      candidate.cv_summary?.custom_probe_questions?.length > 0
+        ? candidate.cv_summary.custom_probe_questions
+        : missingSkills.map((sk) => `Probe hands-on production depth in ${sk} since it is missing from the candidate CV.`);
+
+    res.json({
+      success: true,
+      data: {
+        candidate,
+        opening,
+        evaluation,
+        assessments,
+        session,
+        letter,
+        analytics: {
+          overall_score: overallScore,
+          hire_signal: hireSignal,
+          cohort_size: cohortSize,
+          ats_percentile: atsPercentile,
+          missing_skills: missingSkills,
+          strengths,
+          risks,
+          recommended_probes: recommendedProbes
+        }
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.patch('/api/candidates/:id/status', async (req, res) => {
   try {
     const { status } = req.body || {};

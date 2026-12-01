@@ -67,6 +67,29 @@ const CandidateSchema = new mongoose.Schema({
   interview_token: {
     type: String,
     default: null
+  },
+  hire_signal: {
+    type: String,
+    enum: ['Strong Hire', 'Hire', 'Lean No', 'No Hire'],
+    default: 'Hire'
+  },
+  framework_scores: {
+    google_xyz: { type: Number, min: 0, max: 100, default: 75 },
+    amazon_star: { type: Number, min: 0, max: 100, default: 75 },
+    skill_matrix: { type: Number, min: 0, max: 100, default: 75 },
+    format_rigor: { type: Number, min: 0, max: 100, default: 80 },
+    percentile_rank: { type: Number, min: 0, max: 100, default: 50 }
+  },
+  cv_summary: {
+    experience_years: { type: Number, default: 0 },
+    education: { type: String, default: '' },
+    xyz_bullets_count: { type: Number, default: 0 },
+    weak_bullets_count: { type: Number, default: 0 },
+    custom_probe_questions: { type: [String], default: [] }
+  },
+  resume_text: {
+    type: String,
+    default: ''
   }
 }, {
   timestamps: true
