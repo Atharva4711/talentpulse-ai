@@ -124,10 +124,17 @@ export function NotificationsView({
   title = 'Notifications & Live Audit Feed',
   subtitle = 'Real-time updates across applications, evaluations, and official letters.',
   items = [],
+  notifications = [],
   candidates = [],
   onOpenDossier,
   onRefreshData,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
 }) {
+  const persistedList = toArray(notifications)
+  const candMap = new Map(toArray(candidates).map((c) => [c.candidate_id, c]))
+  const unreadCount = persistedList.filter((n) => !n.is_read).length
+
   return (
     <>
       <div className="content-header">
@@ -135,17 +142,88 @@ export function NotificationsView({
           <h1>{title}</h1>
           <p>{subtitle}</p>
         </div>
-        {onRefreshData && (
-          <button type="button" className="secondary-action-btn" onClick={onRefreshData}>
-            <Icons.RefreshCw size={15} />
-            <span>Refresh Live Data</span>
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {onMarkAllNotificationsRead && unreadCount > 0 && (
+            <button
+              type="button"
+              className="secondary-action-btn"
+              onClick={onMarkAllNotificationsRead}
+            >
+              <Icons.Check size={15} />
+              <span>Mark All Read ({unreadCount})</span>
+            </button>
+          )}
+          {onRefreshData && (
+            <button type="button" className="secondary-action-btn" onClick={onRefreshData}>
+              <Icons.RefreshCw size={15} />
+              <span>Refresh Live Data</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {persistedList.length > 0 && (
+        <div className="content-card">
+          <div className="card-header-row">
+            <span className="card-title">
+              Persisted Atlas Notifications ({persistedList.length})
+            </span>
+            <span className="status-badge screening">{unreadCount} unread</span>
+          </div>
+          <div className="activity-feed-list">
+            {persistedList.map((ntf) => {
+              const linkedCand = ntf.candidate_id ? candMap.get(ntf.candidate_id) : null
+              return (
+                <div
+                  key={ntf.notification_id}
+                  className="activity-feed-item"
+                  style={{ opacity: ntf.is_read ? 0.72 : 1 }}
+                >
+                  <div
+                    className="activity-icon"
+                    style={ntf.is_read ? TONE_MAP.cyan : TONE_MAP.purple}
+                  >
+                    <Icons.Bell size={16} />
+                  </div>
+                  <div
+                    className="activity-details"
+                    style={linkedCand && onOpenDossier ? { cursor: 'pointer' } : undefined}
+                    onClick={() => {
+                      if (linkedCand && onOpenDossier) onOpenDossier(linkedCand)
+                    }}
+                  >
+                    <div className="activity-title">
+                      {ntf.title}{' '}
+                      {!ntf.is_read && (
+                        <span className="status-badge active" style={{ marginLeft: 6 }}>
+                          New
+                        </span>
+                      )}
+                    </div>
+                    <div className="activity-desc">{ntf.message}</div>
+                  </div>
+                  {!ntf.is_read && onMarkNotificationRead ? (
+                    <button
+                      type="button"
+                      className="secondary-action-btn"
+                      style={{ padding: '5px 10px', fontSize: 11.5 }}
+                      onClick={() => onMarkNotificationRead(ntf.notification_id)}
+                    >
+                      Mark Read
+                    </button>
+                  ) : (
+                    <span className="activity-time">Read</span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="content-card">
         <div className="card-header-row">
-          <span className="card-title">Recent Alerts ({toArray(items).length})</span>
+          <span className="card-title">Live Activity Stream ({toArray(items).length})</span>
           <span className="form-hint">Click any candidate alert to open their full dossier</span>
         </div>
         <ActivityFeedList

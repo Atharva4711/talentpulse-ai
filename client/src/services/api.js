@@ -4,11 +4,14 @@
  */
 
 import {
+  FALLBACK_ASSESSMENTS,
   FALLBACK_CANDIDATES,
   FALLBACK_EVALUATIONS,
   FALLBACK_HEALTH,
   FALLBACK_LETTERS,
-  FALLBACK_OPENINGS
+  FALLBACK_NOTIFICATIONS,
+  FALLBACK_OPENINGS,
+  FALLBACK_SESSIONS
 } from '../data/fallbackData.js';
 
 const BASE_URL = '/api';
@@ -199,6 +202,63 @@ export const api = {
       body: JSON.stringify(payload)
     });
     return unwrapData(res);
+  },
+
+  /** Assessment Submissions */
+  async getAssessments(filters = {}) {
+    const res = await request(`/assessments${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async saveAssessment(payload) {
+    const res = await request('/assessments', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  /** Interview Sessions */
+  async getSessions(filters = {}) {
+    const res = await request(`/sessions${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async saveSession(payload) {
+    const res = await request('/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  async updateSession(id, payload) {
+    const res = await request(`/sessions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  /** Notifications */
+  async getNotifications(filters = {}) {
+    const res = await request(`/notifications${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
+  async markNotificationRead(id) {
+    const res = await request(`/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH'
+    });
+    return unwrapData(res);
+  },
+
+  async markAllNotificationsRead(tenantId = 'all') {
+    const res = await request('/notifications/mark-all-read', {
+      method: 'POST',
+      body: JSON.stringify({ tenant_id: tenantId })
+    });
+    return res;
   }
 };
 
@@ -226,14 +286,25 @@ async function hydratePerCandidate(candidates, fetcher) {
  * }>}
  */
 export async function loadPlatformData() {
-  const [healthRes, openingsRes, candidatesRes, evaluationsRes, lettersRes] =
-    await Promise.allSettled([
-      api.getHealth(),
-      api.getOpenings(),
-      api.getCandidates(),
-      api.getEvaluations(),
-      api.getLetters()
-    ]);
+  const [
+    healthRes,
+    openingsRes,
+    candidatesRes,
+    evaluationsRes,
+    lettersRes,
+    assessmentsRes,
+    sessionsRes,
+    notificationsRes
+  ] = await Promise.allSettled([
+    api.getHealth(),
+    api.getOpenings(),
+    api.getCandidates(),
+    api.getEvaluations(),
+    api.getLetters(),
+    api.getAssessments(),
+    api.getSessions(),
+    api.getNotifications()
+  ]);
 
   const liveHealthValid =
     healthRes.status === 'fulfilled' &&
@@ -251,7 +322,10 @@ export async function loadPlatformData() {
       openings: FALLBACK_OPENINGS,
       candidates: FALLBACK_CANDIDATES,
       evaluations: FALLBACK_EVALUATIONS,
-      letters: FALLBACK_LETTERS
+      letters: FALLBACK_LETTERS,
+      assessments: FALLBACK_ASSESSMENTS,
+      sessions: FALLBACK_SESSIONS,
+      notifications: FALLBACK_NOTIFICATIONS
     };
   }
 
@@ -275,6 +349,11 @@ export async function loadPlatformData() {
     openings: openingsRes.status === 'fulfilled' ? openingsRes.value : FALLBACK_OPENINGS,
     candidates,
     evaluations,
-    letters
+    letters,
+    assessments:
+      assessmentsRes.status === 'fulfilled' ? assessmentsRes.value : FALLBACK_ASSESSMENTS,
+    sessions: sessionsRes.status === 'fulfilled' ? sessionsRes.value : FALLBACK_SESSIONS,
+    notifications:
+      notificationsRes.status === 'fulfilled' ? notificationsRes.value : FALLBACK_NOTIFICATIONS
   };
 }

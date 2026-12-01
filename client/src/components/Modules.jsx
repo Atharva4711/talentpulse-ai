@@ -632,8 +632,10 @@ export function AtsScannerPanel({
  */
 export function AssessmentRunnerPanel({
   candidates = [],
+  assessments = [],
   currentCandidateId = '',
   onSaveEvaluation,
+  onSaveAssessment,
   showToast,
 }) {
   const safeCandidates = useMemo(() => (Array.isArray(candidates) ? candidates : []), [candidates])
@@ -823,6 +825,23 @@ export function AssessmentRunnerPanel({
     try {
       setSaving(true)
       await onSaveEvaluation?.(payload)
+      if (onSaveAssessment) {
+        await onSaveAssessment({
+          candidate_id: selectedCandidate.candidate_id,
+          opening_id: selectedCandidate.opening_id || 'JOB-APEX-01',
+          tenant_id: selectedCandidate.tenant_id || 'govt_polytechnic',
+          challenge_id: selectedChallenge.id,
+          challenge_title: selectedChallenge.title,
+          language: 'javascript',
+          code_submitted: currentCode,
+          tests_passed: currentRun ? currentRun.passed : codingStats.passed,
+          tests_total: currentRun ? currentRun.total : codingStats.total,
+          runtime_ms: currentRun ? currentRun.runtimeMs : 0,
+          cs_quiz_score: quizStats.pct,
+          tab_switches: tabSwitches,
+          integrity_score: integrityScore,
+        })
+      }
       showToast?.(
         `Saved assessment telemetry for ${selectedCandidate.full_name} (${compositeScore}%).`,
         'success'
@@ -1153,6 +1172,32 @@ export function AssessmentRunnerPanel({
           </div>
         </div>
       )}
+
+      {toArraySafe(assessments).length > 0 && (
+        <div className="content-card" style={{ gap: 10 }}>
+          <div className="card-header-row" style={{ marginBottom: 0 }}>
+            <span className="card-title">
+              Saved Coding Submissions ({toArraySafe(assessments).length})
+            </span>
+            <span className="form-hint">Persisted in MongoDB Atlas `assessmentsubmissions`</span>
+          </div>
+          <div className="telemetry-grid">
+            {toArraySafe(assessments)
+              .slice(0, 3)
+              .map((sub) => (
+                <div key={sub.submission_id} className="telemetry-card">
+                  <span className="telemetry-label">
+                    {sub.candidate_id} · {sub.challenge_title}
+                  </span>
+                  <span className="telemetry-value" style={{ fontSize: 13 }}>
+                    {sub.tests_passed}/{sub.tests_total} tests · CS {sub.cs_quiz_score}% ·{' '}
+                    {sub.runtime_ms}ms
+                  </span>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -1164,8 +1209,10 @@ export function AssessmentRunnerPanel({
 export function InterviewStudioPanel({
   candidates = [],
   openings = [],
+  sessions = [],
   currentCandidateId = '',
   onSaveEvaluation,
+  onSaveSession,
   showToast,
 }) {
   const safeCandidates = useMemo(() => (Array.isArray(candidates) ? candidates : []), [candidates])
@@ -1611,6 +1658,31 @@ export function InterviewStudioPanel({
     try {
       setSaving(true)
       await onSaveEvaluation?.(payload)
+      if (onSaveSession) {
+        const mappedTranscript = transcript
+          .filter((entry) => entry.speaker === 'AI Interviewer' || entry.speaker !== 'Gemini AI Evaluator' && entry.speaker !== 'Local Heuristic Evaluator')
+          .map((entry) => ({
+            speaker: entry.speaker === 'AI Interviewer' ? 'ai' : 'candidate',
+            text: entry.text,
+            wpm: entry.speaker === 'AI Interviewer' ? 0 : averageWpm,
+            filler_count: entry.speaker === 'AI Interviewer' ? 0 : totalFillers,
+            score: entry.speaker === 'AI Interviewer' ? null : compositeScore,
+          }))
+        await onSaveSession({
+          candidate_id: selectedCandidate.candidate_id,
+          opening_id: selectedJob?.opening_id || selectedCandidate.opening_id || 'JOB-APEX-01',
+          tenant_id: selectedCandidate.tenant_id || selectedJob?.tenant_id || 'govt_polytechnic',
+          interview_token: selectedCandidate.interview_token || null,
+          mode: 'ai_live',
+          status: 'completed',
+          ai_source: geminiLive ? 'gemini' : 'local-heuristic',
+          transcript: mappedTranscript,
+          gaze_focus_pct: gazeFocusPct,
+          average_wpm: averageWpm,
+          total_fillers: totalFillers,
+          tab_switches: tabSwitches,
+        })
+      }
       showToast?.(
         `Saved AI Interview Evaluation for ${selectedCandidate.full_name} (${compositeScore}%).`,
         'success'
@@ -1924,6 +1996,30 @@ export function InterviewStudioPanel({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {toArraySafe(sessions).length > 0 && (
+            <div className="content-card" style={{ gap: 10 }}>
+              <div className="card-header-row" style={{ marginBottom: 0 }}>
+                <span className="card-title">
+                  Saved Interview Sessions ({toArraySafe(sessions).length})
+                </span>
+                <span className="form-hint">Atlas `interviewsessions`</span>
+              </div>
+              {toArraySafe(sessions)
+                .slice(0, 2)
+                .map((ses) => (
+                  <div key={ses.session_id} className="transcript-entry">
+                    <div className="transcript-speaker">
+                      {ses.session_id} · {ses.candidate_id} · {ses.average_wpm} WPM · Gaze{' '}
+                      {ses.gaze_focus_pct}%
+                    </div>
+                    <div className="form-hint">
+                      {ses.transcript?.length || 0} logged turn(s) · {ses.status}
+                    </div>
+                  </div>
+                ))}
             </div>
           )}
         </div>

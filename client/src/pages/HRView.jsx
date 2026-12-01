@@ -86,6 +86,8 @@ export function HRView({
   candidates = [],
   evaluations = [],
   letters = [],
+  sessions = [],
+  notifications = [],
   tenantFilter = 'all',
   setTenantFilter,
   onOpenPostJob,
@@ -94,6 +96,9 @@ export function HRView({
   onQuickStatusChange,
   onSaveApplication,
   onSaveEvaluation,
+  onSaveSession,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   showToast,
   theme,
   toggleTheme,
@@ -658,7 +663,9 @@ export function HRView({
       <InterviewStudioPanel
         candidates={filteredCandidates}
         openings={openings}
+        sessions={sessions}
         onSaveEvaluation={onSaveEvaluation}
+        onSaveSession={onSaveSession}
         showToast={showToast}
       />
     )
@@ -786,9 +793,14 @@ export function HRView({
         title="HR Notifications & Activity Feed"
         subtitle={`Live events for ${getTenantShort(tenantFilter)} across applications, AI evaluations, and sealed letters.`}
         items={activityItems}
+        notifications={toArray(notifications).filter(
+          (n) => tenantFilter === 'all' || n.tenant_id === tenantFilter || n.tenant_id === 'all'
+        )}
         candidates={filteredCandidates}
         onOpenDossier={onOpenDossier}
         onRefreshData={onRefreshData}
+        onMarkNotificationRead={onMarkNotificationRead}
+        onMarkAllNotificationsRead={() => onMarkAllNotificationsRead?.(tenantFilter)}
       />
     )
   }

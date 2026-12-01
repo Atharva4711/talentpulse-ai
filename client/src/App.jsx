@@ -89,6 +89,9 @@ export default function App() {
   const [candidates, setCandidates] = useState([])
   const [evaluations, setEvaluations] = useState([])
   const [letters, setLetters] = useState([])
+  const [assessments, setAssessments] = useState([])
+  const [sessions, setSessions] = useState([])
+  const [notifications, setNotifications] = useState([])
 
   // Modals & Toast State
   const [postJobOpen, setPostJobOpen] = useState(false)
@@ -122,6 +125,9 @@ export default function App() {
       setCandidates(payload.candidates)
       setEvaluations(payload.evaluations)
       setLetters(payload.letters)
+      setAssessments(payload.assessments || [])
+      setSessions(payload.sessions || [])
+      setNotifications(payload.notifications || [])
       if (!silent) {
         showToast(
           payload.mode === 'live'
@@ -144,6 +150,9 @@ export default function App() {
       setCandidates(payload.candidates)
       setEvaluations(payload.evaluations)
       setLetters(payload.letters)
+      setAssessments(payload.assessments || [])
+      setSessions(payload.sessions || [])
+      setNotifications(payload.notifications || [])
     })
     return () => {
       active = false
@@ -306,6 +315,71 @@ export default function App() {
     }
   }
 
+  const handleSaveAssessment = async (payload) => {
+    try {
+      const saved = await api.saveAssessment(payload)
+      setAssessments((prev) => [saved, ...prev])
+      return saved
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        const localSub = {
+          ...payload,
+          submission_id: `SUB-${Date.now().toString().slice(-6)}`,
+          createdAt: new Date().toISOString(),
+        }
+        setAssessments((prev) => [localSub, ...prev])
+        return localSub
+      }
+      throw err
+    }
+  }
+
+  const handleSaveSession = async (payload) => {
+    try {
+      const saved = await api.saveSession(payload)
+      setSessions((prev) => [saved, ...prev])
+      return saved
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        const localSes = {
+          ...payload,
+          session_id: `SES-${Date.now().toString().slice(-6)}`,
+          createdAt: new Date().toISOString(),
+        }
+        setSessions((prev) => [localSes, ...prev])
+        return localSes
+      }
+      throw err
+    }
+  }
+
+  const handleMarkNotificationRead = async (notificationId) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.notification_id === notificationId ? { ...n, is_read: true } : n))
+    )
+    try {
+      await api.markNotificationRead(notificationId)
+    } catch {
+      // Non-blocking UI fallback
+    }
+  }
+
+  const handleMarkAllNotificationsRead = async (scopeTenant = 'all') => {
+    setNotifications((prev) =>
+      prev.map((n) =>
+        scopeTenant === 'all' || n.tenant_id === scopeTenant || n.tenant_id === 'all'
+          ? { ...n, is_read: true }
+          : n
+      )
+    )
+    try {
+      await api.markAllNotificationsRead(scopeTenant)
+      showToast('Marked notifications as read')
+    } catch {
+      showToast('Updated notification states locally', 'warning')
+    }
+  }
+
   const handleLoginSuccess = (user) => {
     setCurrentUser(user)
     localStorage.setItem('tp_user', JSON.stringify(user))
@@ -366,7 +440,8 @@ export default function App() {
     return fallback
   }, [role, currentUser])
 
-  const unreadAlertsCount = candidates.length + evaluations.length
+  const unreadPersisted = notifications.filter((n) => !n.is_read).length
+  const unreadAlertsCount = notifications.length > 0 ? unreadPersisted : candidates.length + evaluations.length
 
   return (
     <div className="app-container">
@@ -563,6 +638,8 @@ export default function App() {
               candidates={candidates}
               evaluations={evaluations}
               letters={letters}
+              sessions={sessions}
+              notifications={notifications}
               tenantFilter={tenantFilter}
               setTenantFilter={setTenantFilter}
               onOpenPostJob={() => setPostJobOpen(true)}
@@ -571,6 +648,9 @@ export default function App() {
               onQuickStatusChange={handleQuickStatusChange}
               onSaveApplication={handleSaveApplication}
               onSaveEvaluation={handleSaveEvaluation}
+              onSaveSession={handleSaveSession}
+              onMarkNotificationRead={handleMarkNotificationRead}
+              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
               showToast={showToast}
               theme={theme}
               toggleTheme={toggleTheme}
@@ -590,11 +670,17 @@ export default function App() {
               candidates={candidates}
               evaluations={evaluations}
               letters={letters}
+              assessments={assessments}
+              sessions={sessions}
+              notifications={notifications}
               currentUser={currentUser}
               onOpenApplyJob={(job) => setApplyJobTarget(job)}
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onSaveApplication={handleSaveApplication}
               onSaveEvaluation={handleSaveEvaluation}
+              onSaveAssessment={handleSaveAssessment}
+              onSaveSession={handleSaveSession}
+              onMarkNotificationRead={handleMarkNotificationRead}
               showToast={showToast}
               theme={theme}
               toggleTheme={toggleTheme}

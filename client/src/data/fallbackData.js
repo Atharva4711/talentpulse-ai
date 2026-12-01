@@ -680,3 +680,142 @@ export const INTERVIEW_PROMPTS = [
       'Tell me about a subtle bug or security/integrity issue you caught before release. How did you verify the root cause and prevent regression?'
   }
 ];
+
+/**
+ * Mirrors `AssessmentSubmissionSchema` (`server/models/AssessmentSubmission.js`).
+ */
+export const FALLBACK_ASSESSMENTS = [
+  {
+    submission_id: 'SUB-101',
+    candidate_id: 'CAND-8923',
+    opening_id: 'JOB-APEX-01',
+    tenant_id: 'apex_systems',
+    challenge_id: 'two-sum',
+    challenge_title: 'Two Sum Index Lookup',
+    language: 'javascript',
+    tests_passed: 4,
+    tests_total: 4,
+    runtime_ms: 0.3,
+    cs_quiz_score: 100,
+    tab_switches: 0,
+    integrity_score: 100,
+    createdAt: '2026-10-05T11:15:00.000Z'
+  },
+  {
+    submission_id: 'SUB-102',
+    candidate_id: 'CAND-8922',
+    opening_id: 'JOB-POLY-02',
+    tenant_id: 'govt_polytechnic',
+    challenge_id: 'valid-parentheses',
+    challenge_title: 'Balanced Bracket Validator',
+    language: 'javascript',
+    tests_passed: 5,
+    tests_total: 5,
+    runtime_ms: 0.4,
+    cs_quiz_score: 75,
+    tab_switches: 0,
+    integrity_score: 100,
+    createdAt: '2026-10-06T09:30:00.000Z'
+  }
+];
+
+/**
+ * Mirrors `InterviewSessionSchema` (`server/models/InterviewSession.js`).
+ */
+export const FALLBACK_SESSIONS = [
+  {
+    session_id: 'SES-201',
+    candidate_id: 'CAND-8921',
+    opening_id: 'JOB-POLY-01',
+    tenant_id: 'govt_polytechnic',
+    interview_token: 'TP-POLY-8921',
+    mode: 'ai_live',
+    status: 'completed',
+    ai_source: 'local-heuristic',
+    transcript: [
+      {
+        speaker: 'ai',
+        text: 'Explain how you optimize slow relational queries for a 100k-row student database.'
+      },
+      {
+        speaker: 'candidate',
+        text: 'I inspect EXPLAIN ANALYZE plans and add composite B-Tree indexes, reducing latency from 450ms to 12ms.',
+        wpm: 138,
+        filler_count: 1,
+        score: 94
+      }
+    ],
+    gaze_focus_pct: 96,
+    average_wpm: 138,
+    total_fillers: 2,
+    tab_switches: 0,
+    createdAt: '2026-10-04T11:00:00.000Z'
+  },
+  {
+    session_id: 'SES-202',
+    candidate_id: 'CAND-8923',
+    opening_id: 'JOB-APEX-01',
+    tenant_id: 'apex_systems',
+    interview_token: 'TP-APEX-8923',
+    mode: 'ai_live',
+    status: 'completed',
+    ai_source: 'local-heuristic',
+    transcript: [
+      {
+        speaker: 'ai',
+        text: 'How do you scale real-time WebRTC signaling and MongoDB queries under concurrent load?'
+      },
+      {
+        speaker: 'candidate',
+        text: 'We isolate tenant queries using Mongoose compound indexes and throttle WebSocket batches at 60 FPS.',
+        wpm: 142,
+        filler_count: 1,
+        score: 95
+      }
+    ],
+    gaze_focus_pct: 97,
+    average_wpm: 142,
+    total_fillers: 1,
+    tab_switches: 0,
+    createdAt: '2026-10-05T13:50:00.000Z'
+  }
+];
+
+/**
+ * Mirrors `NotificationSchema` (`server/models/Notification.js`).
+ */
+export const FALLBACK_NOTIFICATIONS = [
+  {
+    notification_id: 'NTF-001',
+    tenant_id: 'govt_polytechnic',
+    target_role: 'hr_recruiter',
+    candidate_id: 'CAND-8921',
+    title: 'Appointment Order Sealed',
+    message: 'Appointment Order LTR-POLY-2026-001 issued for Sarah Jones (Lecturer in IT).',
+    category: 'letter',
+    is_read: false,
+    createdAt: '2026-10-09T10:05:00.000Z'
+  },
+  {
+    notification_id: 'NTF-002',
+    tenant_id: 'apex_systems',
+    target_role: 'hr_recruiter',
+    candidate_id: 'CAND-8923',
+    title: 'Top Candidate Evaluated',
+    message: 'Priya Sharma scored 95% composite and passed 4/4 coding test cases.',
+    category: 'evaluation',
+    is_read: false,
+    createdAt: '2026-10-05T14:12:00.000Z'
+  },
+  {
+    notification_id: 'NTF-003',
+    tenant_id: 'govt_polytechnic',
+    target_role: 'hr_recruiter',
+    candidate_id: 'CAND-8922',
+    title: 'Evaluation Ready for Review',
+    message: 'Rohan Verma completed Junior ERP Developer evaluation (88% composite).',
+    category: 'evaluation',
+    is_read: false,
+    createdAt: '2026-10-06T10:40:00.000Z'
+  }
+];

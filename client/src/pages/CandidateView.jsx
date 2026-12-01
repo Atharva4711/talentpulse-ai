@@ -72,11 +72,17 @@ export function CandidateView({
   candidates = [],
   evaluations = [],
   letters = [],
+  assessments = [],
+  sessions = [],
+  notifications = [],
   currentUser,
   onOpenApplyJob,
   onOpenDossier,
   onSaveApplication,
   onSaveEvaluation,
+  onSaveAssessment,
+  onSaveSession,
+  onMarkNotificationRead,
   showToast,
   theme,
   toggleTheme,
@@ -540,15 +546,23 @@ export function CandidateView({
           <InterviewStudioPanel
             candidates={studioCandidates}
             openings={openings}
+            sessions={toArray(sessions).filter(
+              (s) => !activeCandidate || s.candidate_id === activeCandidate.candidate_id
+            )}
             currentCandidateId={activeCandidate?.candidate_id || ''}
             onSaveEvaluation={onSaveEvaluation}
+            onSaveSession={onSaveSession}
             showToast={showToast}
           />
         ) : (
           <AssessmentRunnerPanel
             candidates={studioCandidates}
+            assessments={toArray(assessments).filter(
+              (a) => !activeCandidate || a.candidate_id === activeCandidate.candidate_id
+            )}
             currentCandidateId={activeCandidate?.candidate_id || ''}
             onSaveEvaluation={onSaveEvaluation}
+            onSaveAssessment={onSaveAssessment}
             showToast={showToast}
           />
         )}
@@ -755,8 +769,12 @@ export function CandidateView({
         title="Candidate Notifications"
         subtitle={`Status updates, interview tokens, and official letter alerts for ${displayName}.`}
         items={candidateAlerts}
+        notifications={toArray(notifications).filter(
+          (n) => !activeCandidate || !n.candidate_id || n.candidate_id === activeCandidate.candidate_id
+        )}
         candidates={myApplications}
         onOpenDossier={onOpenDossier}
+        onMarkNotificationRead={onMarkNotificationRead}
       />
     )
   }
