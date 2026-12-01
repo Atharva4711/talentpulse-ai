@@ -55,10 +55,55 @@ const EvaluationSchema = new mongoose.Schema({
     min: 0,
     max: 100
   },
+  gesture_score: {
+    type: Number,
+    default: 90,
+    min: 0,
+    max: 100
+  },
+  confidence_score: {
+    type: Number,
+    default: 90,
+    min: 0,
+    max: 100
+  },
+  gaze_score: {
+    type: Number,
+    default: 92,
+    min: 0,
+    max: 100
+  },
   proctoring_flags: {
     tab_switches: { type: Number, default: 0 },
     gaze_deviations: { type: Number, default: 0 },
-    multiple_faces_detected: { type: Number, default: 0 }
+    multiple_faces_detected: { type: Number, default: 0 },
+    window_blurs: { type: Number, default: 0 },
+    fullscreen_exits: { type: Number, default: 0 },
+    copy_paste_attempts: { type: Number, default: 0 },
+    face_absent_seconds: { type: Number, default: 0 }
+  },
+  red_flags: {
+    type: [String],
+    default: []
+  },
+  question_evaluations: {
+    type: [{
+      stage: { type: String, default: 'Technical' },
+      question: { type: String, required: true },
+      answer: { type: String, default: '' },
+      technical_score: { type: Number, default: 0 },
+      communication_score: { type: Number, default: 0 },
+      star_score: { type: Number, default: 0 },
+      composite_score: { type: Number, default: 0 },
+      wpm: { type: Number, default: 0 },
+      filler_count: { type: Number, default: 0 },
+      feedback: { type: String, default: '' }
+    }],
+    default: []
+  },
+  cutoff_qualified: {
+    type: Boolean,
+    default: false
   },
   star_breakdown: {
     situation: { type: String, default: 'Clear contextual background provided' },

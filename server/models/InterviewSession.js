@@ -28,6 +28,30 @@ const TranscriptEntrySchema = new mongoose.Schema({
   }
 }, { _id: false });
 
+const ViolationEventSchema = new mongoose.Schema({
+  type: {
+    type: String,
+    required: true
+  },
+  severity: {
+    type: String,
+    enum: ['low', 'medium', 'high'],
+    default: 'medium'
+  },
+  detail: {
+    type: String,
+    default: ''
+  },
+  snapshot_data: {
+    type: String,
+    default: null
+  },
+  timestamp: {
+    type: Date,
+    default: Date.now
+  }
+}, { _id: false });
+
 const InterviewSessionSchema = new mongoose.Schema({
   session_id: {
     type: String,
@@ -86,6 +110,32 @@ const InterviewSessionSchema = new mongoose.Schema({
     max: 100,
     default: 94
   },
+  gesture_stability_pct: {
+    type: Number,
+    min: 0,
+    max: 100,
+    default: 92
+  },
+  confidence_index: {
+    type: Number,
+    min: 0,
+    max: 100,
+    default: 90
+  },
+  current_stage: {
+    type: Number,
+    min: 1,
+    max: 4,
+    default: 1
+  },
+  stage_label: {
+    type: String,
+    default: 'Warmup & Intro'
+  },
+  vision_engine: {
+    type: String,
+    default: 'mediapipe-hybrid'
+  },
   average_wpm: {
     type: Number,
     min: 0,
@@ -100,6 +150,10 @@ const InterviewSessionSchema = new mongoose.Schema({
     type: Number,
     min: 0,
     default: 0
+  },
+  violation_timeline: {
+    type: [ViolationEventSchema],
+    default: []
   }
 }, {
   timestamps: true

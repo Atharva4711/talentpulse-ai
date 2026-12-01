@@ -234,7 +234,26 @@ const cleanAndSeed = async () => {
         communication_score: 91.0,
         problem_solving_score: 92.5,
         integrity_score: 100,
+        gesture_score: 94,
+        confidence_score: 95,
+        gaze_score: 96,
+        cutoff_qualified: true,
         proctoring_flags: { tab_switches: 0, gaze_deviations: 0, multiple_faces_detected: 0 },
+        red_flags: [],
+        question_evaluations: [
+          {
+            stage: 'Core Technical',
+            question: 'Explain how you optimize slow relational queries for a 100k-row student database.',
+            answer: 'I run EXPLAIN ANALYZE to catch sequential scans and create a composite B-Tree index on tenant and roll_no, dropping latency from 450ms to 12ms.',
+            technical_score: 94,
+            communication_score: 91,
+            star_score: 92,
+            composite_score: 93,
+            wpm: 138,
+            filler_count: 1,
+            feedback: 'Strong concrete metrics and accurate relational indexing walkthrough.'
+          }
+        ],
         star_breakdown: {
           situation: 'Explains relational indexing and query optimization on student records.',
           task: 'Demonstrated query execution plan and B-Tree structure design.',
@@ -254,7 +273,26 @@ const cleanAndSeed = async () => {
         communication_score: 93.0,
         problem_solving_score: 95.0,
         integrity_score: 100,
+        gesture_score: 96,
+        confidence_score: 95,
+        gaze_score: 97,
+        cutoff_qualified: true,
         proctoring_flags: { tab_switches: 0, gaze_deviations: 0, multiple_faces_detected: 0 },
+        red_flags: [],
+        question_evaluations: [
+          {
+            stage: 'System Design',
+            question: 'How do you scale real-time WebRTC signaling and MongoDB queries under concurrent load?',
+            answer: 'We isolate tenant queries using Mongoose compound indexes and throttle WebSocket telemetry batches to 60 FPS with zero frame drops.',
+            technical_score: 97,
+            communication_score: 93,
+            star_score: 95,
+            composite_score: 95,
+            wpm: 142,
+            filler_count: 1,
+            feedback: 'Clear production architecture and strong quantifiable outcome.'
+          }
+        ],
         star_breakdown: {
           situation: 'Explained scaling WebRTC peer connections and Mongoose schemas.',
           task: 'Designed high-concurrency interview room signaling pipeline.',
@@ -274,7 +312,26 @@ const cleanAndSeed = async () => {
         communication_score: 85.0,
         problem_solving_score: 89.0,
         integrity_score: 98,
+        gesture_score: 88,
+        confidence_score: 86,
+        gaze_score: 90,
+        cutoff_qualified: true,
         proctoring_flags: { tab_switches: 0, gaze_deviations: 1, multiple_faces_detected: 0 },
+        red_flags: ['1 brief gaze deviation logged'],
+        question_evaluations: [
+          {
+            stage: 'STAR Behavioral',
+            question: 'Tell me about a time you resolved a high-impact production or campus portal failure.',
+            answer: 'During semester fee registration timeouts, I introduced idempotency keys and Mongoose lean queries, preventing duplicate receipts across 4,200 transactions.',
+            technical_score: 90,
+            communication_score: 85,
+            star_score: 89,
+            composite_score: 88,
+            wpm: 132,
+            filler_count: 3,
+            feedback: 'Solid STAR ownership and measurable zero-duplicate outcome.'
+          }
+        ],
         star_breakdown: {
           situation: 'Maintained institutional student portal APIs during semester registration load.',
           task: 'Eliminated timeout bottlenecks on fee gateway callback verification.',

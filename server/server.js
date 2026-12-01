@@ -19,7 +19,7 @@ const app = express();
 
 // Middlewares
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '4mb' }));
 
 // Models
 const User = require('./models/User');
@@ -392,8 +392,13 @@ app.post('/api/evaluations', async (req, res) => {
       return res.status(400).json({ error: 'candidate_id is required' });
     }
 
+    const compositeScore = Number(req.body?.composite_score) || 0;
+    const integrityScore = req.body?.integrity_score !== undefined ? Number(req.body.integrity_score) : 100;
+    const cutoffQualified = compositeScore >= 85 && integrityScore >= 80;
+
     const updateOp = buildUpsertUpdate(req.body, 'evaluation_id', 'EVAL', 5);
     updateOp.$set.candidate_id = candidateId;
+    updateOp.$set.cutoff_qualified = cutoffQualified;
 
     const evaluation = await Evaluation.findOneAndUpdate(
       { candidate_id: candidateId },
@@ -401,25 +406,77 @@ app.post('/api/evaluations', async (req, res) => {
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     );
 
-    await Candidate.findOneAndUpdate(
-      {
-        candidate_id: candidateId,
-        status: { $in: EVALUATION_ADVANCEABLE_STATUSES }
-      },
-      { status: 'evaluated' },
-      { new: true, runValidators: true }
-    );
+    const existingCand = await Candidate.findOne({ candidate_id: candidateId });
+    let autoShortlisted = false;
+    let draftedLetter = null;
+
+    if (existingCand) {
+      if (cutoffQualified && !['hired', 'rejected'].includes(existingCand.status)) {
+        if (existingCand.status !== 'shortlisted') {
+          await Candidate.findOneAndUpdate(
+            { candidate_id: candidateId },
+            { status: 'shortlisted' },
+            { new: true, runValidators: true }
+          );
+        }
+        autoShortlisted = true;
+
+        const existingLetter = await OfficialLetter.findOne({ candidate_id: candidateId });
+        if (!existingLetter) {
+          const opening = await JobOpening.findOne({ opening_id: existingCand.opening_id });
+          const isCollege = existingCand.tenant_id === 'govt_polytechnic';
+          draftedLetter = await OfficialLetter.create({
+            letter_id: `LTR-DFT-${nextUniqueTimestamp().slice(-5)}`,
+            candidate_id: candidateId,
+            tenant_id: existingCand.tenant_id,
+            letter_type: isCollege ? 'appointment_order' : 'offer_letter',
+            candidate_name: existingCand.full_name,
+            designation: opening?.title || 'Technical Specialist',
+            department: opening?.department || 'Engineering & Operations',
+            compensation_details: opening?.salary_range || 'As per approved compensation band',
+            joining_date: 'To Be Confirmed',
+            is_sealed: false,
+            issued_by: isCollege
+              ? 'Office of the Principal (AI Pre-Draft — Pending Seal)'
+              : 'Talent Acquisition Lead (AI Pre-Draft — Pending Seal)'
+          });
+
+          await recordNotification({
+            tenant_id: existingCand.tenant_id,
+            target_role: 'hr_recruiter',
+            candidate_id: candidateId,
+            title: 'Cutoff Passed — Letter Pre-Drafted',
+            message: `${existingCand.full_name} scored ${compositeScore}% and was auto-shortlisted with draft letter ${draftedLetter.letter_id}.`,
+            category: 'letter'
+          });
+        }
+      } else if (EVALUATION_ADVANCEABLE_STATUSES.includes(existingCand.status)) {
+        await Candidate.findOneAndUpdate(
+          { candidate_id: candidateId },
+          { status: 'evaluated' },
+          { new: true, runValidators: true }
+        );
+      }
+    }
 
     await recordNotification({
       tenant_id: evaluation.tenant_id,
       target_role: 'hr_recruiter',
       candidate_id: candidateId,
-      title: 'AI Evaluation Recorded',
-      message: `Evaluation ${evaluation.evaluation_id} saved (${evaluation.composite_score}% composite)`,
+      title: cutoffQualified ? 'AI Evaluation Passed Cutoff' : 'AI Evaluation Recorded',
+      message: `Evaluation ${evaluation.evaluation_id} saved (${evaluation.composite_score}% composite, ${integrityScore}% integrity).`,
       category: 'evaluation'
     });
 
-    res.status(201).json({ success: true, data: evaluation });
+    res.status(201).json({
+      success: true,
+      data: evaluation,
+      auto_action: {
+        cutoff_qualified: cutoffQualified,
+        auto_shortlisted: autoShortlisted,
+        drafted_letter: draftedLetter
+      }
+    });
   } catch (err) {
     res.status(err.code === 11000 ? 409 : 400).json({ error: err.message });
   }
