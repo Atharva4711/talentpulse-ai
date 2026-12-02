@@ -9,7 +9,7 @@ import {
 import { CandidateView } from './pages/CandidateView.jsx'
 import { HRView } from './pages/HRView.jsx'
 import { InstitutionView } from './pages/InstitutionView.jsx'
-import { api, loadPlatformData } from './services/api.js'
+import { api, getAuthToken, loadPlatformData, setAuthToken } from './services/api.js'
 import { analyzeResumeAgainstJob } from './utils/atsEngine.js'
 
 const NAV_CONFIG = {
@@ -211,11 +211,13 @@ export default function App() {
     }
   }
 
-  const handleSaveApplication = async (payload) => {
+  const handleSaveApplication = async (payload, options = {}) => {
     try {
-      const created = await api.createCandidate(payload)
+      const created = options?.isPublicApply
+        ? await api.submitPublicApplication(payload)
+        : await api.createCandidate(payload)
       setCandidates((prev) => [created, ...prev])
-      showToast(`Application submitted for ${created.full_name} (ATS ${created.ats_score}%)`)
+      showToast(`Application submitted for ${created.full_name} (Verified ATS ${created.ats_score}%)`)
       return created
     } catch (err) {
       if (dataMode === 'fallback' || err?.status === 0) {
@@ -409,23 +411,36 @@ export default function App() {
     }
   }
 
-  const handleLoginSuccess = (user) => {
+  const handleLoginSuccess = async (user, res) => {
+    if (res?.token) {
+      setAuthToken(res.token)
+    }
     setCurrentUser(user)
     localStorage.setItem('tp_user', JSON.stringify(user))
     if (user?.role === 'candidate') {
       switchRole('candidate')
-    } else if (user?.tenant_id === 'govt_polytechnic') {
+    } else if (user?.role === 'hr_recruiter' && user?.tenant_id === 'govt_polytechnic') {
       switchRole('institution')
     } else {
       switchRole('hr')
     }
     showToast(`Signed in as ${user.name}`)
+    await refreshData({ silent: true })
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    setAuthToken('')
     setCurrentUser(null)
     localStorage.removeItem('tp_user')
-    showToast('Signed out to demo mode')
+    setCandidates([])
+    setEvaluations([])
+    setLetters([])
+    setAssessments([])
+    setSessions([])
+    setNotifications([])
+    switchRole('candidate')
+    showToast('Signed out — admin views hidden')
+    await refreshData({ silent: true })
   }
 
   const dossierCandidate = useMemo(
@@ -461,20 +476,33 @@ export default function App() {
     [openings, dossierCandidate]
   )
 
-  const navItems = NAV_CONFIG[role] || NAV_CONFIG.hr
+  // Hide HR/Admin views cleanly unless authenticated as HR, Interviewer, or Admin (or true offline demo)
+  const hasAuthenticatedStaff = Boolean(
+    currentUser &&
+      ['hr_recruiter', 'admin', 'interviewer'].includes(currentUser.role) &&
+      (dataMode === 'fallback' || Boolean(getAuthToken()))
+  )
+  const effectiveRole =
+    dataMode === 'fallback' && !currentUser
+      ? role
+      : hasAuthenticatedStaff
+      ? role
+      : 'candidate'
+
+  const navItems = NAV_CONFIG[effectiveRole] || NAV_CONFIG.candidate
   const activeProfile = useMemo(() => {
-    const fallback = DEFAULT_PROFILE_BY_ROLE[role]
-    if (currentUser && ((role === 'candidate' && currentUser.role === 'candidate') || (role !== 'candidate' && currentUser.role !== 'candidate'))) {
+    const fallback = DEFAULT_PROFILE_BY_ROLE[effectiveRole]
+    if (currentUser && ((effectiveRole === 'candidate' && currentUser.role === 'candidate') || (effectiveRole !== 'candidate' && currentUser.role !== 'candidate'))) {
       return {
         initials: getInitials(currentUser.name),
         name: currentUser.name,
-        roleLabel: currentUser.role === 'candidate' ? 'Candidate' : currentUser.tenant_id === 'govt_polytechnic' ? 'TPO / Lead' : 'HR Lead',
+        roleLabel: currentUser.role === 'candidate' ? 'Candidate' : currentUser.role === 'admin' ? 'System Admin' : currentUser.tenant_id === 'govt_polytechnic' ? 'TPO / Lead' : 'HR Lead',
         bg: fallback.bg,
         fg: fallback.fg,
       }
     }
     return fallback
-  }, [role, currentUser])
+  }, [effectiveRole, currentUser])
 
   const unreadPersisted = notifications.filter((n) => !n.is_read).length
   const unreadAlertsCount = notifications.length > 0 ? unreadPersisted : candidates.length + evaluations.length
@@ -574,9 +602,9 @@ export default function App() {
             <input
               type="text"
               placeholder={
-                role === 'hr'
+                effectiveRole === 'hr'
                   ? 'Search candidates, jobs, or skills...'
-                  : role === 'candidate'
+                  : effectiveRole === 'candidate'
                   ? 'Search jobs, departments, or skills...'
                   : 'Search drives or applicants...'
               }
@@ -586,29 +614,41 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            <div className="role-switcher-pill">
+            {(hasAuthenticatedStaff || (dataMode === 'fallback' && !currentUser)) ? (
+              <div className="role-switcher-pill">
+                <button
+                  type="button"
+                  className={`role-tab-btn ${effectiveRole === 'hr' ? 'active' : ''}`}
+                  onClick={() => switchRole('hr')}
+                >
+                  👔 HR Manager
+                </button>
+                <button
+                  type="button"
+                  className={`role-tab-btn ${effectiveRole === 'candidate' ? 'active' : ''}`}
+                  onClick={() => switchRole('candidate')}
+                >
+                  🎓 Candidate
+                </button>
+                <button
+                  type="button"
+                  className={`role-tab-btn ${effectiveRole === 'institution' ? 'active' : ''}`}
+                  onClick={() => switchRole('institution')}
+                >
+                  🏛️ Institution
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                className={`role-tab-btn ${role === 'hr' ? 'active' : ''}`}
-                onClick={() => switchRole('hr')}
+                className="secondary-action-btn"
+                style={{ fontSize: 12.5, padding: '7px 12px' }}
+                onClick={() => setAuthModalOpen(true)}
               >
-                👔 HR Manager
+                <Icons.LogIn size={14} />
+                <span>{currentUser ? 'Workspace & Demo Roles' : 'Sign In / 1-Click Demo Roles'}</span>
               </button>
-              <button
-                type="button"
-                className={`role-tab-btn ${role === 'candidate' ? 'active' : ''}`}
-                onClick={() => switchRole('candidate')}
-              >
-                🎓 Candidate
-              </button>
-              <button
-                type="button"
-                className={`role-tab-btn ${role === 'institution' ? 'active' : ''}`}
-                onClick={() => switchRole('institution')}
-              >
-                🏛️ Institution
-              </button>
-            </div>
+            )}
 
             <button
               type="button"
@@ -630,7 +670,7 @@ export default function App() {
               {unreadAlertsCount > 0 && <div className="badge-dot" />}
             </button>
 
-            {role === 'institution' && (
+            {effectiveRole === 'institution' && (
               <button
                 type="button"
                 className="primary-action-btn"
@@ -665,7 +705,24 @@ export default function App() {
         </header>
 
         <main className="dashboard-content">
-          {role === 'hr' && (
+          {dataMode === 'live' && !currentUser && (
+            <div className="blind-mode-banner" style={{ marginBottom: 16 }}>
+              <span>
+                <strong>Enterprise Security Active:</strong> API routes enforce JWT authentication and Tenant Row-Level Security (RLS). Browse public openings below or click <strong>Sign In / 1-Click Demo Roles</strong> to test HR, Institution, Admin, or Candidate portals.
+              </span>
+              <button
+                type="button"
+                className="primary-action-btn"
+                style={{ padding: '7px 14px', fontSize: 12.5 }}
+                onClick={() => setAuthModalOpen(true)}
+              >
+                <Icons.LogIn size={14} />
+                <span>Sign In / Demo Roles</span>
+              </button>
+            </div>
+          )}
+
+          {effectiveRole === 'hr' && (
             <HRView
               activeNav={activeNav}
               setActiveNav={setActiveNav}
@@ -695,10 +752,11 @@ export default function App() {
               dataMode={dataMode}
               onRefreshData={() => refreshData()}
               onOpenAuth={() => setAuthModalOpen(true)}
+              currentUser={currentUser}
             />
           )}
 
-          {role === 'candidate' && (
+          {effectiveRole === 'candidate' && (
             <CandidateView
               activeNav={activeNav}
               setActiveNav={setActiveNav}
@@ -727,7 +785,7 @@ export default function App() {
             />
           )}
 
-          {role === 'institution' && (
+          {effectiveRole === 'institution' && (
             <InstitutionView
               activeNav={activeNav}
               setActiveNav={setActiveNav}
@@ -748,6 +806,7 @@ export default function App() {
               dataMode={dataMode}
               onRefreshData={() => refreshData()}
               onOpenAuth={() => setAuthModalOpen(true)}
+              currentUser={currentUser}
             />
           )}
         </main>
@@ -759,7 +818,7 @@ export default function App() {
         onClose={() => setPostJobOpen(false)}
         onSubmit={handleCreateOpening}
         defaultTenant={
-          role === 'institution'
+          effectiveRole === 'institution'
             ? 'govt_polytechnic'
             : tenantFilter === 'apex_systems'
             ? 'apex_systems'

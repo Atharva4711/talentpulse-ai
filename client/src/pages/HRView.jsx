@@ -107,6 +107,7 @@ export function HRView({
   dataMode,
   onRefreshData,
   onOpenAuth,
+  currentUser = null,
 }) {
   const [jobStatusFilter, setJobStatusFilter] = useState('all')
   const [candStatusFilter, setCandStatusFilter] = useState('all')
@@ -820,6 +821,7 @@ export function HRView({
         dataMode={dataMode}
         onRefreshData={onRefreshData}
         onOpenAuth={onOpenAuth}
+        currentUser={currentUser}
         scopeBadge={<TenantBadge tenantId={tenantFilter === 'all' ? 'apex_systems' : tenantFilter} />}
       />
     )

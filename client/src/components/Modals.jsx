@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { SAMPLE_RESUMES } from '../data/fallbackData.js'
-import { api } from '../services/api.js'
+import { api, getAuthToken, setAuthToken } from '../services/api.js'
 import {
   analyzeResumeAgainstJob,
   buildExecutiveBrief,
@@ -44,6 +44,17 @@ const DEMO_ACCOUNTS = [
     email: 'sarah.jones@example.com',
     password: 'Password@123',
     role: 'candidate',
+    tenant_id: 'govt_polytechnic',
+  },
+  {
+    id: 'demo-global-admin',
+    label: 'Atharva Teli',
+    subtitle: 'Global System Admin · Multi-Tenant',
+    user_id: 'USR-ADMIN-01',
+    name: 'Atharva Teli (System & Database Admin)',
+    email: 'atharva.teli4711@gmail.com',
+    password: 'SuperAdmin@2026',
+    role: 'admin',
     tenant_id: 'govt_polytechnic',
   },
 ]
@@ -376,8 +387,27 @@ function ApplyJobModalContent({ onClose, job, onSubmit, onScoreResume }) {
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [resumeText, setResumeText] = useState('')
+  const [challengeQuestion, setChallengeQuestion] = useState('')
+  const [challengeToken, setChallengeToken] = useState('')
+  const [challengeAnswer, setChallengeAnswer] = useState('')
+  const [honeypot, setHoneypot] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  const hasJwtSession = Boolean(getAuthToken())
+
+  useEffect(() => {
+    if (hasJwtSession) return undefined
+    let active = true
+    api.getChallenge()
+      .then((res) => {
+        if (!active || !res?.data) return
+        setChallengeQuestion(res.data.question || '')
+        setChallengeToken(res.data.challengeToken || '')
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [hasJwtSession])
 
   const liveAnalysis = useMemo(() => {
     if (typeof onScoreResume === 'function') {
@@ -409,6 +439,10 @@ function ApplyJobModalContent({ onClose, job, onSubmit, onScoreResume }) {
       setError('Please paste your resume text or load a benchmark sample for ATS scoring.')
       return
     }
+    if (!hasJwtSession && challengeToken && !challengeAnswer.trim()) {
+      setError('Please solve the human verification question before submitting.')
+      return
+    }
 
     const payload = {
       candidate_id: `CAND-${String(Date.now()).slice(-4)}`,
@@ -418,17 +452,25 @@ function ApplyJobModalContent({ onClose, job, onSubmit, onScoreResume }) {
       email: email.trim(),
       phone: phone.trim(),
       resumeText: resumeText.trim(),
+      resume_text: resumeText.trim(),
       extracted_skills: matchedSkills,
       matched_skills: matchedSkills,
       missing_skills: missingSkills,
       ats_score: atsScore,
       status: 'applied',
+      ...(!hasJwtSession && challengeToken
+        ? {
+            challengeToken,
+            challengeAnswer: challengeAnswer.trim(),
+            honeypot,
+          }
+        : {}),
     }
 
     try {
       setSubmitting(true)
       setError('')
-      await onSubmit?.(payload)
+      await onSubmit?.(payload, { isPublicApply: !hasJwtSession && Boolean(challengeToken) })
       onClose?.()
     } catch (err) {
       setError(err?.message || 'Failed to submit application.')
@@ -526,6 +568,32 @@ function ApplyJobModalContent({ onClose, job, onSubmit, onScoreResume }) {
               onChange={(e) => setResumeText(e.target.value)}
             />
           </div>
+
+          {!hasJwtSession && challengeQuestion && (
+            <div className="form-field form-field--full">
+              <label className="form-label" htmlFor="aj-challenge">
+                {challengeQuestion}
+              </label>
+              <input
+                id="aj-challenge"
+                className="form-input"
+                type="text"
+                inputMode="numeric"
+                placeholder="Enter verification sum"
+                value={challengeAnswer}
+                onChange={(e) => setChallengeAnswer(e.target.value)}
+              />
+              <input
+                type="text"
+                tabIndex={-1}
+                aria-hidden="true"
+                autoComplete="off"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+                style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+              />
+            </div>
+          )}
         </div>
 
         <div className="ats-gauge-card">
@@ -599,6 +667,21 @@ function CandidateDossierContent({
   const [statusBusy, setStatusBusy] = useState(false)
   const [letterBusy, setLetterBusy] = useState(false)
   const [letterError, setLetterError] = useState('')
+  const [sealVerification, setSealVerification] = useState(null)
+  const [sealChecking, setSealChecking] = useState(false)
+
+  const handleVerifySeal = async () => {
+    if (!letter?.letter_id || sealChecking) return
+    try {
+      setSealChecking(true)
+      const res = await api.verifyLetterSeal(letter.letter_id)
+      setSealVerification(res)
+    } catch (err) {
+      setSealVerification({ verified: false, reason: err?.message || 'Unable to verify signature online' })
+    } finally {
+      setSealChecking(false)
+    }
+  }
 
   const [letterType, setLetterType] = useState(
     tenantId === 'govt_polytechnic' ? 'appointment_order' : 'offer_letter'
@@ -1070,10 +1153,32 @@ function CandidateDossierContent({
                     </div>
                   </div>
                   {letter.is_sealed !== false ? (
-                    <div className="letter-seal">
-                      <span>TalentPulse</span>
-                      <span>Verified</span>
-                      <span>Sealed</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                      <div className="letter-seal">
+                        <span>TalentPulse</span>
+                        <span>Verified</span>
+                        <span>Sealed</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary-action-btn no-print"
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        disabled={sealChecking}
+                        onClick={handleVerifySeal}
+                      >
+                        <Icons.Shield size={13} />
+                        <span>{sealChecking ? 'Verifying...' : 'Verify Crypto Seal'}</span>
+                      </button>
+                      {sealVerification && (
+                        <span
+                          className={`status-badge ${sealVerification.verified ? 'active' : 'rejected'}`}
+                          style={{ fontSize: 11 }}
+                        >
+                          {sealVerification.verified
+                            ? `HMAC-SHA256 Verified · ${String(sealVerification.seal_hash || '').slice(0, 12)}...`
+                            : sealVerification.reason || 'Seal Verification Failed'}
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <button
@@ -1302,13 +1407,33 @@ export function CandidateDossierModal({
 }
 
 function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
+  const [authMode, setAuthMode] = useState('login') // 'login' | 'register'
+  const [regName, setRegName] = useState('')
+  const [regPhone, setRegPhone] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [tenantId, setTenantId] = useState('')
+  const [tenantId, setTenantId] = useState('govt_polytechnic')
   const [geminiKey, setGeminiKey] = useState(() => readGeminiKey())
+  const [challengeQuestion, setChallengeQuestion] = useState('')
+  const [challengeToken, setChallengeToken] = useState('')
+  const [challengeAnswer, setChallengeAnswer] = useState('')
+  const [honeypot, setHoneypot] = useState('')
   const [error, setError] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (authMode !== 'register') return undefined
+    let active = true
+    api.getChallenge()
+      .then((res) => {
+        if (!active || !res?.data) return
+        setChallengeQuestion(res.data.question || '')
+        setChallengeToken(res.data.challengeToken || '')
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [authMode])
 
   const performLogin = async (loginEmail, loginPassword, loginTenant = '') => {
     setError('')
@@ -1331,6 +1456,7 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
       setLoading(true)
       const res = await api.login(payload)
       const user = res?.user || res
+      if (res?.token) setAuthToken(res.token)
       onLoginSuccess?.(user, res)
       onClose?.()
     } catch (err) {
@@ -1349,6 +1475,7 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
           tenant_id: matchedDemo.tenant_id,
           offlineFallback: true,
         }
+        setAuthToken('')
         onLoginSuccess?.(offlineUser, { success: true, user: offlineUser, fallback: true })
         onClose?.()
         return
@@ -1362,10 +1489,45 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
 
   const handleFormSubmit = async (e) => {
     e.preventDefault()
-    await performLogin(email, password, tenantId)
+    if (authMode === 'register') {
+      setError('')
+      setStatusMsg('')
+      if (!regName.trim() || !email.trim() || password.length < 8) {
+        setError('Provide Full Name, Email, and Password (min 8 characters).')
+        return
+      }
+      if (challengeToken && !challengeAnswer.trim()) {
+        setError('Solve the human verification math question before creating your account.')
+        return
+      }
+      try {
+        setLoading(true)
+        const res = await api.register({
+          name: regName.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+          phone: regPhone.trim(),
+          tenant_id: tenantId || 'govt_polytechnic',
+          challengeToken,
+          challengeAnswer: challengeAnswer.trim(),
+          honeypot,
+        })
+        if (res?.token) setAuthToken(res.token)
+        const user = res?.user || res
+        onLoginSuccess?.(user, res)
+        onClose?.()
+      } catch (err) {
+        setError(err?.message || 'Account registration failed.')
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+    await performLogin(email, password, '')
   }
 
   const handleDemoClick = async (account) => {
+    setAuthMode('login')
     setEmail(account.email)
     setPassword(account.password)
     setTenantId(account.tenant_id)
@@ -1384,8 +1546,8 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
   return (
     <ModalShell
       onClose={onClose}
-      title={currentUser ? 'Workspace Session & AI Key' : 'Sign In to TalentPulse AI'}
-      subtitle="Authenticate across Government Polytechnic & Apex Systems tenants or configure Gemini API fallback."
+      title={currentUser ? 'Workspace Session & AI Key' : 'Sign In or Register — TalentPulse AI'}
+      subtitle="Cryptographically authenticated multi-tenant sessions across Government Polytechnic & Apex Systems."
       size="md"
       busy={loading}
       footer={
@@ -1409,7 +1571,15 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
           {!currentUser && (
             <button type="submit" form="auth-signin-form" className="primary-action-btn" disabled={loading}>
               <Icons.LogIn size={15} />
-              <span>{loading ? 'Signing In...' : 'Sign In'}</span>
+              <span>
+                {loading
+                  ? authMode === 'register'
+                    ? 'Creating Account...'
+                    : 'Signing In...'
+                  : authMode === 'register'
+                  ? 'Create Candidate Account'
+                  : 'Sign In'}
+              </span>
             </button>
           )}
         </>
@@ -1427,14 +1597,14 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
                 </div>
               </div>
             </div>
-            <span className="status-badge active">Authenticated</span>
+            <span className="status-badge active">JWT Verified</span>
           </div>
         )}
 
         <div>
           <div className="form-label" style={{ marginBottom: 8 }}>
             <span>1-Click Demo Credentials</span>
-            <span className="form-hint">Instant Role & Tenant Switch</span>
+            <span className="form-hint">Instant Signed JWT Role & Tenant Switch</span>
           </div>
           <div className="demo-creds-grid">
             {DEMO_ACCOUNTS.map((acc) => (
@@ -1452,6 +1622,31 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
           </div>
         </div>
 
+        {!currentUser && (
+          <div className="filter-pills-group">
+            <button
+              type="button"
+              className={`filter-pill ${authMode === 'login' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthMode('login')
+                setError('')
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${authMode === 'register' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthMode('register')
+                setError('')
+              }}
+            >
+              Register (Candidate)
+            </button>
+          </div>
+        )}
+
         <form id="auth-signin-form" className="form-grid" onSubmit={handleFormSubmit}>
           {error && <div className="form-error form-field--full">{error}</div>}
           {statusMsg && (
@@ -1459,6 +1654,33 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
               <Icons.Check size={14} />
               <span>{statusMsg}</span>
             </div>
+          )}
+
+          {authMode === 'register' && (
+            <>
+              <div className="form-field">
+                <label className="form-label" htmlFor="auth-reg-name">Full Name *</label>
+                <input
+                  id="auth-reg-name"
+                  className="form-input"
+                  type="text"
+                  placeholder="e.g., Rohan Deshmukh"
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="auth-reg-phone">Phone (Optional)</label>
+                <input
+                  id="auth-reg-phone"
+                  className="form-input"
+                  type="tel"
+                  placeholder="+91 98234 56781"
+                  value={regPhone}
+                  onChange={(e) => setRegPhone(e.target.value)}
+                />
+              </div>
+            </>
           )}
 
           <div className="form-field">
@@ -1486,18 +1708,44 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
           </div>
 
           <div className="form-field form-field--full">
-            <label className="form-label" htmlFor="auth-tenant">Tenant Scope (Optional)</label>
+            <label className="form-label" htmlFor="auth-tenant">
+              {authMode === 'register' ? 'Organization Tenant *' : 'Tenant Scope (Optional)'}
+            </label>
             <select
               id="auth-tenant"
               className="form-select"
               value={tenantId}
               onChange={(e) => setTenantId(e.target.value)}
             >
-              <option value="">Auto-detect from account</option>
+              {authMode === 'login' && <option value="">Auto-detect from account</option>}
               <option value="govt_polytechnic">Government Polytechnic (govt_polytechnic)</option>
               <option value="apex_systems">Apex Software Systems (apex_systems)</option>
             </select>
           </div>
+
+          {authMode === 'register' && challengeQuestion && (
+            <div className="form-field form-field--full">
+              <label className="form-label" htmlFor="auth-reg-challenge">{challengeQuestion}</label>
+              <input
+                id="auth-reg-challenge"
+                className="form-input"
+                type="text"
+                inputMode="numeric"
+                placeholder="Enter sum to verify human registration"
+                value={challengeAnswer}
+                onChange={(e) => setChallengeAnswer(e.target.value)}
+              />
+              <input
+                type="text"
+                tabIndex={-1}
+                aria-hidden="true"
+                autoComplete="off"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+                style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+              />
+            </div>
+          )}
 
           <div className="form-field form-field--full">
             <label className="form-label" htmlFor="auth-gemini-key">

@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { DonutChart } from '../components/Charts.jsx'
 import { Icons } from '../components/Icons.jsx'
+import { api } from '../services/api.js'
 import { formatStatusLabel, getTenantLabel, toArray } from './pageUtils.js'
 
 const TONE_MAP = {
@@ -251,6 +253,24 @@ export function SettingsView({
 }) {
   const isLive = dataMode === 'live'
   const dbInfo = health?.database || {}
+  const secInfo = health?.security || {}
+  const isPriv = currentUser && ['hr_recruiter', 'admin'].includes(currentUser.role)
+  const [auditLogs, setAuditLogs] = useState([])
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditError, setAuditError] = useState('')
+
+  const handleLoadAuditLogs = async () => {
+    try {
+      setAuditLoading(true)
+      setAuditError('')
+      const rows = await api.getAuditLogs()
+      setAuditLogs(Array.isArray(rows) ? rows : [])
+    } catch (err) {
+      setAuditError(err?.message || 'Unable to fetch audit log (sign in as HR/Admin).')
+    } finally {
+      setAuditLoading(false)
+    }
+  }
 
   return (
     <>
@@ -332,12 +352,80 @@ export function SettingsView({
           </div>
 
           {onRefreshData && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button type="button" className="primary-action-btn" onClick={onRefreshData}>
                 <Icons.RefreshCw size={15} />
                 <span>Sync & Refresh Atlas Data</span>
               </button>
             </div>
+          )}
+        </div>
+
+        <div className="content-card" style={{ gap: 14, gridColumn: '1 / -1' }}>
+          <div className="card-header-row" style={{ marginBottom: 0 }}>
+            <div>
+              <span className="card-title">Enterprise Security & Immutable Audit Trail</span>
+              <p className="form-hint">
+                HMAC-SHA256 JWT · Tenant Row-Level Security (RLS) · Anti-IDOR · Server-Side Re-Scoring · Tamper-Proof Crypto Seals
+              </p>
+            </div>
+            <span className="status-badge active">
+              {secInfo.crypto_seal || 'HMAC-SHA256-TPv1'}
+            </span>
+          </div>
+
+          {isPriv ? (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span className="form-hint">
+                  Inspect recent RBAC checks, IDOR blocks, tampered-score overrides, and cryptographically sealed letters.
+                </span>
+                <button
+                  type="button"
+                  className="secondary-action-btn"
+                  disabled={auditLoading}
+                  onClick={handleLoadAuditLogs}
+                >
+                  <Icons.Shield size={14} />
+                  <span>{auditLoading ? 'Loading Audit Log...' : 'Load Security Audit Trail'}</span>
+                </button>
+              </div>
+              {auditError && <div className="form-error">{auditError}</div>}
+              {auditLogs.length > 0 && (
+                <div className="data-table-wrap">
+                  <table className="custom-table">
+                    <thead>
+                      <tr>
+                        <th>Action</th>
+                        <th>Actor</th>
+                        <th>Resource</th>
+                        <th>Severity</th>
+                        <th>Tenant</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {auditLogs.slice(0, 12).map((log) => (
+                        <tr key={log.audit_id}>
+                          <td><strong>{log.action}</strong></td>
+                          <td>{log.actor_email || log.actor_id} ({log.actor_role})</td>
+                          <td>{log.resource_type}: {log.resource_id}</td>
+                          <td>
+                            <span className={`status-badge ${log.severity === 'critical' ? 'rejected' : log.severity === 'warn' ? 'screening' : 'active'}`}>
+                              {log.severity}
+                            </span>
+                          </td>
+                          <td>{log.tenant_id}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="c-role" style={{ fontSize: 12.5 }}>
+              Sign in as an authorized HR Lead or System Administrator to view tenant Audit Logs.
+            </p>
           )}
         </div>
       </div>

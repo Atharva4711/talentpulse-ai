@@ -63,6 +63,7 @@ export function InstitutionView({
   dataMode,
   onRefreshData,
   onOpenAuth,
+  currentUser = null,
 }) {
   const [jobStatusFilter, setJobStatusFilter] = useState('all')
   const [applicantOpeningFilter, setApplicantOpeningFilter] = useState('all')
@@ -953,6 +954,7 @@ export function InstitutionView({
         dataMode={dataMode}
         onRefreshData={onRefreshData}
         onOpenAuth={onOpenAuth}
+        currentUser={currentUser}
         scopeBadge={<TenantBadge tenantId={TENANT_ID} />}
       />
     )

@@ -184,6 +184,60 @@ export function extractCandidateProfile(resumeText = '', fallbackFileName = '') 
   };
 }
 
+const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_EXTRACTED_CHARS = 32000;
+
+/**
+ * Verifies real binary magic headers before passing file buffers into pdfjs/mammoth parsers.
+ * Blocks disguised executables (MZ / ELF / scripts) and corrupted headers.
+ */
+export function verifyFileMagicBytes(arrayBuffer, fileName = '', mimeType = '') {
+  const bytes = new Uint8Array(arrayBuffer || 0);
+  if (bytes.length === 0 || bytes.length > MAX_RESUME_FILE_BYTES) {
+    throw new Error(`File "${fileName}" is empty or exceeds the 5 MB security limit.`);
+  }
+
+  // Reject Windows PE (MZ) or Linux ELF binaries disguised with document extensions
+  if (
+    (bytes[0] === 0x4d && bytes[1] === 0x5a) ||
+    (bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46)
+  ) {
+    throw new Error(`Security Alert: Executable binary header blocked inside "${fileName}".`);
+  }
+
+  const lowerName = String(fileName).toLowerCase();
+  const extMatch = lowerName.match(/\.([a-z0-9]+)$/);
+  const ext = extMatch ? extMatch[1] : '';
+
+  if (ext === 'pdf' || mimeType === 'application/pdf') {
+    const sig = String.fromCharCode(...bytes.subarray(0, 5));
+    if (sig !== '%PDF-') {
+      throw new Error(`Invalid PDF signature inside "${fileName}" (expected %PDF- header).`);
+    }
+    return 'pdf';
+  }
+
+  if (
+    ext === 'docx' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ) {
+    const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 0x03 || bytes[2] === 0x05);
+    if (!isZip) {
+      throw new Error(`Invalid DOCX ZIP archive signature inside "${fileName}".`);
+    }
+    return 'docx';
+  }
+
+  if (['txt', 'md', 'markdown', 'csv'].includes(ext) || String(mimeType).startsWith('text/')) {
+    if (bytes.includes(0x00)) {
+      throw new Error(`Binary NUL bytes rejected inside plain-text file "${fileName}".`);
+    }
+    return ext || 'txt';
+  }
+
+  throw new Error(`Unsupported file type ".${ext || 'unknown'}". Allowed: .pdf, .docx, .txt, .md.`);
+}
+
 async function extractPdfText(arrayBuffer) {
   const pdfjs = await import('pdfjs-dist');
   const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
@@ -255,22 +309,23 @@ export async function parseResumeFile(file) {
   }
 
   let parsed = { text: '', pageCount: null };
-  if (ext === 'pdf' || file.type === 'application/pdf') {
+  if (typeof file.arrayBuffer === 'function') {
     const buffer = await file.arrayBuffer();
-    parsed = await extractPdfText(buffer);
-  } else if (
-    ext === 'docx' ||
-    file.type ===
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-  ) {
-    const buffer = await file.arrayBuffer();
-    parsed = await extractDocxText(buffer);
+    const detectedType = verifyFileMagicBytes(buffer, fileName, file.type || '');
+    if (detectedType === 'pdf') {
+      parsed = await extractPdfText(buffer);
+    } else if (detectedType === 'docx') {
+      parsed = await extractDocxText(buffer);
+    } else {
+      const decoded = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+      parsed = { text: normalizeText(decoded).slice(0, MAX_EXTRACTED_CHARS), pageCount: null };
+    }
   } else if (
     ['txt', 'md', 'markdown', 'csv'].includes(ext) ||
-    file.type.startsWith('text/')
+    String(file.type || '').startsWith('text/')
   ) {
     parsed = {
-      text: normalizeText(await file.text()),
+      text: normalizeText(await file.text()).slice(0, MAX_EXTRACTED_CHARS),
       pageCount: null,
     };
   } else {

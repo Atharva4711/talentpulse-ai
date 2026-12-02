@@ -16,6 +16,26 @@ import {
 
 const BASE_URL = '/api';
 const DEFAULT_TIMEOUT_MS = 5000;
+const AUTH_TOKEN_KEY = 'tp_auth_token';
+
+export function getAuthToken() {
+  try {
+    return (typeof window !== 'undefined' && window.localStorage?.getItem(AUTH_TOKEN_KEY)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token = '') {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const clean = typeof token === 'string' ? token.trim() : '';
+    if (!clean) window.localStorage.removeItem(AUTH_TOKEN_KEY);
+    else window.localStorage.setItem(AUTH_TOKEN_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export class ApiError extends Error {
   constructor(message, status = 0, data = null) {
@@ -53,10 +73,12 @@ function unwrapArray(payload) {
 async function request(path, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const authToken = getAuthToken();
 
   const headers = {
     Accept: 'application/json',
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
     ...(options.headers || {})
   };
 
@@ -83,6 +105,9 @@ async function request(path, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
     }
 
     if (!response.ok) {
+      if (response.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
+        setAuthToken('');
+      }
       const msg = parsed?.error || parsed?.message || `HTTP ${response.status} error`;
       throw new ApiError(msg, response.status, parsed);
     }
@@ -107,7 +132,11 @@ export const api = {
     return request('/health');
   },
 
-  /** Auth */
+  /** Auth & Security Challenges */
+  getChallenge() {
+    return request('/auth/challenge');
+  },
+
   login(payload) {
     return request('/auth/login', {
       method: 'POST',
@@ -122,7 +151,27 @@ export const api = {
     });
   },
 
+  getAuditLogs(filters = {}) {
+    return request(`/audit-logs${buildQuery(filters)}`).then(unwrapArray);
+  },
+
+  verifyLetterSeal(letterId) {
+    return request(`/verify/letter/${encodeURIComponent(letterId)}`).then(unwrapData);
+  },
+
+  validateUploadMagicBytes(payload) {
+    return request('/resumes/validate-upload', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
   /** Job Openings */
+  async getPublicOpenings(filters = {}) {
+    const res = await request(`/openings/public${buildQuery(filters)}`);
+    return unwrapArray(res);
+  },
+
   async getOpenings(filters = {}) {
     const res = await request(`/openings${buildQuery(filters)}`);
     return unwrapArray(res);
@@ -152,6 +201,14 @@ export const api = {
 
   async createCandidate(payload) {
     const res = await request('/candidates', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return unwrapData(res);
+  },
+
+  async submitPublicApplication(payload) {
+    const res = await request('/candidates/apply', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -312,38 +369,19 @@ async function hydratePerCandidate(candidates, fetcher) {
  * }>}
  */
 export async function loadPlatformData() {
-  const [
-    healthRes,
-    openingsRes,
-    candidatesRes,
-    evaluationsRes,
-    lettersRes,
-    assessmentsRes,
-    sessionsRes,
-    notificationsRes
-  ] = await Promise.allSettled([
+  const [healthRes, publicOpeningsRes] = await Promise.allSettled([
     api.getHealth(),
-    api.getOpenings(),
-    api.getCandidates(),
-    api.getEvaluations(),
-    api.getLetters(),
-    api.getAssessments(),
-    api.getSessions(),
-    api.getNotifications()
+    api.getPublicOpenings()
   ]);
 
   const liveHealthValid =
     healthRes.status === 'fulfilled' &&
     Boolean(healthRes.value && typeof healthRes.value === 'object' && healthRes.value.status);
 
-  const liveCoreAvailable =
-    liveHealthValid ||
-    openingsRes.status === 'fulfilled' ||
-    candidatesRes.status === 'fulfilled';
-
-  if (!liveCoreAvailable) {
+  if (!liveHealthValid && publicOpeningsRes.status !== 'fulfilled') {
     return {
       mode: 'fallback',
+      authRequired: false,
       health: FALLBACK_HEALTH,
       openings: FALLBACK_OPENINGS,
       candidates: FALLBACK_CANDIDATES,
@@ -355,10 +393,66 @@ export async function loadPlatformData() {
     };
   }
 
-  const candidates =
-    candidatesRes.status === 'fulfilled' ? candidatesRes.value : FALLBACK_CANDIDATES;
+  const publicOpenings =
+    publicOpeningsRes.status === 'fulfilled' ? publicOpeningsRes.value : [];
 
-  // Support both list endpoints (/api/evaluations) and candidate-scoped routes (/api/evaluations/:candidateId)
+  // Enforce strict Auth-on-every-private-route: never fetch/leak protected rows without a valid JWT
+  if (!getAuthToken()) {
+    return {
+      mode: 'live',
+      authRequired: true,
+      health: liveHealthValid ? healthRes.value : FALLBACK_HEALTH,
+      openings: publicOpenings,
+      candidates: [],
+      evaluations: [],
+      letters: [],
+      assessments: [],
+      sessions: [],
+      notifications: []
+    };
+  }
+
+  const [
+    openingsRes,
+    candidatesRes,
+    evaluationsRes,
+    lettersRes,
+    assessmentsRes,
+    sessionsRes,
+    notificationsRes
+  ] = await Promise.allSettled([
+    api.getOpenings(),
+    api.getCandidates(),
+    api.getEvaluations(),
+    api.getLetters(),
+    api.getAssessments(),
+    api.getSessions(),
+    api.getNotifications()
+  ]);
+
+  const authExpired =
+    [openingsRes, candidatesRes].some(
+      (r) => r.status === 'rejected' && r.reason?.status === 401
+    );
+
+  if (authExpired) {
+    return {
+      mode: 'live',
+      authRequired: true,
+      health: liveHealthValid ? healthRes.value : FALLBACK_HEALTH,
+      openings: publicOpenings,
+      candidates: [],
+      evaluations: [],
+      letters: [],
+      assessments: [],
+      sessions: [],
+      notifications: []
+    };
+  }
+
+  const candidates =
+    candidatesRes.status === 'fulfilled' ? candidatesRes.value : [];
+
   const evaluations =
     evaluationsRes.status === 'fulfilled'
       ? evaluationsRes.value
@@ -371,15 +465,16 @@ export async function loadPlatformData() {
 
   return {
     mode: 'live',
+    authRequired: false,
     health: liveHealthValid ? healthRes.value : FALLBACK_HEALTH,
-    openings: openingsRes.status === 'fulfilled' ? openingsRes.value : FALLBACK_OPENINGS,
+    openings: openingsRes.status === 'fulfilled' ? openingsRes.value : publicOpenings,
     candidates,
     evaluations,
     letters,
     assessments:
-      assessmentsRes.status === 'fulfilled' ? assessmentsRes.value : FALLBACK_ASSESSMENTS,
-    sessions: sessionsRes.status === 'fulfilled' ? sessionsRes.value : FALLBACK_SESSIONS,
+      assessmentsRes.status === 'fulfilled' ? assessmentsRes.value : [],
+    sessions: sessionsRes.status === 'fulfilled' ? sessionsRes.value : [],
     notifications:
-      notificationsRes.status === 'fulfilled' ? notificationsRes.value : FALLBACK_NOTIFICATIONS
+      notificationsRes.status === 'fulfilled' ? notificationsRes.value : []
   };
 }
