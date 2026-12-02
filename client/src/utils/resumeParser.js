@@ -192,7 +192,9 @@ const MAX_EXTRACTED_CHARS = 32000;
  * Blocks disguised executables (MZ / ELF / scripts) and corrupted headers.
  */
 export function verifyFileMagicBytes(arrayBuffer, fileName = '', mimeType = '') {
-  const bytes = new Uint8Array(arrayBuffer || 0);
+  const bytes = ArrayBuffer.isView(arrayBuffer)
+    ? new Uint8Array(arrayBuffer.buffer, arrayBuffer.byteOffset, arrayBuffer.byteLength)
+    : new Uint8Array(arrayBuffer || 0);
   if (bytes.length === 0 || bytes.length > MAX_RESUME_FILE_BYTES) {
     throw new Error(`File "${fileName}" is empty or exceeds the 5 MB security limit.`);
   }
@@ -228,7 +230,9 @@ export function verifyFileMagicBytes(arrayBuffer, fileName = '', mimeType = '') 
     return 'docx';
   }
 
-  if (['txt', 'md', 'markdown', 'csv'].includes(ext) || String(mimeType).startsWith('text/')) {
+  const isAllowedTextExt = ['txt', 'md', 'markdown', 'csv'].includes(ext);
+  const isSafeTextMime = ['text/plain', 'text/markdown', 'text/csv'].includes(String(mimeType).toLowerCase());
+  if (isAllowedTextExt || (!ext && isSafeTextMime)) {
     if (bytes.includes(0x00)) {
       throw new Error(`Binary NUL bytes rejected inside plain-text file "${fileName}".`);
     }
