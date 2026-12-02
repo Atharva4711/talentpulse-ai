@@ -255,8 +255,8 @@ export function AtsScannerPanel({
       const aiCount = enhanced.filter((b) => b.aiEnhanced).length
       showToast?.(
         aiCount > 0
-          ? `Upgraded ${aiCount} weak bullet(s) via Gemini Google XYZ engine`
-          : 'Generated deterministic Google XYZ bullet rewrites locally',
+          ? `Upgraded ${aiCount} weak bullet(s) via TalentPulse XYZ Engine`
+          : 'All extracted bullets already meet strong XYZ impact criteria',
         'success'
       )
     } finally {
@@ -984,7 +984,7 @@ export function AtsScannerPanel({
                       onClick={handleAiRewriteBullets}
                     >
                       <Icons.Sparkles size={13} />
-                      <span>{rewritingAi ? 'Rewriting...' : 'Enhance with Gemini AI'}</span>
+                      <span>{rewritingAi ? 'Optimizing...' : 'Enhance with TalentPulse AI'}</span>
                     </button>
                   </div>
 
@@ -1009,7 +1009,7 @@ export function AtsScannerPanel({
                               {item.status === 'strong-xyz'
                                 ? 'Strong XYZ'
                                 : item.aiEnhanced
-                                ? 'Gemini XYZ Rewrite'
+                                ? 'TalentPulse XYZ Rewrite'
                                 : 'XYZ Suggested Upgrade'}
                             </span>
                             <button

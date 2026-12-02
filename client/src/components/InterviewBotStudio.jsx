@@ -3,8 +3,8 @@ import { AiOrbStage } from './AiOrbStage.jsx'
 import { Icons } from './Icons.jsx'
 import {
   buildAdaptiveQuestion,
+  computeMultimodalComposite,
   evaluateInterviewResponse,
-  hasGeminiApiKey,
   INTERVIEW_STAGES,
 } from '../utils/aiGateway.js'
 import {
@@ -31,12 +31,11 @@ function getTenantShort(tenantId) {
 }
 
 /**
- * Immersive Gemini-Live Style Multimodal AI HR Interview Studio:
- * - Pre-Interview Lobby inside Dashboard + Full-Viewport Immersive Stage
- * - 60 FPS Rotating 3D Neon Orb + Moving Reactive Particle Dots
- * - Hands-free Voice Loop (Auto TTS -> Auto Mic SpeechRecognition + Live Subtitles)
- * - MediaPipe Face & Hand Tracking (corner PiP Webcam HUD) + Strict Proctoring
- * - Collapsible Annotated Transcript & Violation Drawer + Auto-Cutoff Dossier Save
+ * TalentPulse Live Multimodal AI HR Interview Studio:
+ * - Pre-Interview Lobby inside Dashboard + Full-Viewport 3D Orbital Voice Stage
+ * - Proprietary TalentPulse Neural-Symbolic Engine (no external keys or third-party branding)
+ * - Locked 4-stage linear progression + minimal 4-button single-row bottom dock
+ * - MediaPipe Face & Hand Tracking HUD + Strict Anti-Cheat Proctoring
  */
 export function InterviewBotStudio({
   candidates = [],
@@ -79,6 +78,7 @@ export function InterviewBotStudio({
   const [inStudio, setInStudio] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [composerOpen, setComposerOpen] = useState(false)
+  const [controlsOpen, setControlsOpen] = useState(false)
   const [stage, setStage] = useState(1)
   const [sessionActive, setSessionActive] = useState(false)
   const [sessionSeconds, setSessionSeconds] = useState(0)
@@ -133,6 +133,7 @@ export function InterviewBotStudio({
   const snapshotCountRef = useRef(0)
   const visionMetricsRef = useRef(visionMetrics)
   const handsFreeRef = useRef(handsFreeVoice)
+  const flagsRef = useRef(flags)
 
   useEffect(() => {
     visionMetricsRef.current = visionMetrics
@@ -142,7 +143,10 @@ export function InterviewBotStudio({
     handsFreeRef.current = handsFreeVoice
   }, [handsFreeVoice])
 
-  const geminiLive = hasGeminiApiKey()
+  useEffect(() => {
+    flagsRef.current = flags
+  }, [flags])
+
   const activeStageMeta = INTERVIEW_STAGES.find((s) => s.step === stage) || INTERVIEW_STAGES[0]
 
   const currentQuestion = useMemo(() => {
@@ -402,11 +406,11 @@ export function InterviewBotStudio({
           return
         }
       }
-      setVisionMetrics((prev) => simulateFallbackVisionTick(prev, flags.tab_switches))
+      setVisionMetrics((prev) => simulateFallbackVisionTick(prev, flagsRef.current.tab_switches))
     }, 350)
 
     return () => window.clearInterval(timer)
-  }, [visionMode, flags.tab_switches, logViolation])
+  }, [visionMode, logViolation])
 
   const activateCameraAndVision = async () => {
     if (visionMode !== 'idle') {
@@ -471,7 +475,33 @@ export function InterviewBotStudio({
     }
   }
 
+  const resetInterviewSessionState = () => {
+    setStage(1)
+    setTurnEvals([])
+    setChatLog([])
+    setCustomPrompt('')
+    setAnswerText('')
+    setInterimSpeech('')
+    setAnswerSeconds(0)
+    setSessionSeconds(0)
+    setViolations([])
+    setFlags({
+      tab_switches: 0,
+      window_blurs: 0,
+      fullscreen_exits: 0,
+      copy_paste_attempts: 0,
+      gaze_deviations: 0,
+      multiple_faces_detected: 0,
+      face_absent_seconds: 0,
+    })
+    snapshotCountRef.current = 0
+  }
+
   const exitImmersiveStudio = () => {
+    setSessionActive(false)
+    setControlsOpen(false)
+    setDrawerOpen(false)
+    setComposerOpen(false)
     stopDictation()
     stopMedia()
     setVisionMode('idle')
@@ -534,11 +564,147 @@ export function InterviewBotStudio({
     return Math.max(25, Math.min(100, 100 - penalty))
   }, [flags])
 
-  const handleSubmitAnswer = async () => {
+  const persistCompletedInterview = async (turnsList, finalChatLog) => {
+    if (!selectedCandidate || turnsList.length === 0) {
+      showToast?.('Complete at least one answer turn first.', 'warning')
+      return
+    }
+
+    const avg = (key) =>
+      Math.round((turnsList.reduce((sum, t) => sum + (Number(t[key]) || 0), 0) / turnsList.length) * 10) / 10
+    const avgWpm = Math.round(turnsList.reduce((s, t) => s + t.wpm, 0) / turnsList.length)
+    const totalFillers = turnsList.reduce((s, t) => s + t.fillerCount, 0)
+    const technicalScore = avg('technicalScore')
+    const communicationScore = avg('communicationScore')
+    const starScore = avg('problemSolvingScore')
+    const gestureScore = visionMetrics.gestureScore
+    const confidenceScore = visionMetrics.confidenceScore
+    const gazeScore = visionMetrics.gazeFocusPct
+
+    // Exact 1:1 parity with server-side proprietaryEngine.js verifyEvaluationScoresServer
+    const compositeScore = computeMultimodalComposite({
+      technicalScore,
+      communicationScore,
+      problemSolvingScore: starScore,
+      confidenceScore,
+      gestureScore,
+      proctoringFlags: flags,
+    })
+
+    const combinedRedFlags = Array.from(
+      new Set([...turnsList.flatMap((t) => t.redFlags || []), ...violations.slice(0, 5).map((v) => v.detail)])
+    )
+    const lastTurn = turnsList[turnsList.length - 1]
+    const passedCutoff = compositeScore >= 85 && integrityScore >= 80
+    const verdict = passedCutoff
+      ? 'Strong Hire — Auto-Shortlisted & Letter Pre-Drafted'
+      : compositeScore >= 72
+        ? 'Shortlist for Final Panel Review'
+        : 'Needs Technical / Behavioral Reinforcement'
+
+    const evalPayload = {
+      candidate_id: selectedCandidate.candidate_id,
+      opening_id: selectedJob?.opening_id || selectedCandidate.opening_id || 'JOB-APEX-01',
+      tenant_id: selectedCandidate.tenant_id || selectedJob?.tenant_id || 'govt_polytechnic',
+      composite_score: compositeScore,
+      technical_score: technicalScore,
+      communication_score: communicationScore,
+      problem_solving_score: starScore,
+      integrity_score: integrityScore,
+      gesture_score: gestureScore,
+      confidence_score: confidenceScore,
+      gaze_score: gazeScore,
+      cutoff_qualified: passedCutoff,
+      proctoring_flags: flags,
+      red_flags: combinedRedFlags,
+      question_evaluations: turnsList.map((t) => ({
+        stage: t.stage,
+        question: t.question,
+        answer: t.answer,
+        technical_score: t.technicalScore,
+        communication_score: t.communicationScore,
+        star_score: t.problemSolvingScore,
+        composite_score: t.compositeScore,
+        wpm: t.wpm,
+        filler_count: t.fillerCount,
+        feedback: t.feedback,
+      })),
+      star_breakdown: lastTurn.starBreakdown,
+      acoustic_metrics: {
+        average_wpm: avgWpm,
+        filler_words_count: totalFillers,
+        speech_confidence: Number((confidenceScore / 100).toFixed(2)),
+      },
+      verdict,
+    }
+
+    const sessionPayload = {
+      candidate_id: selectedCandidate.candidate_id,
+      opening_id: selectedJob?.opening_id || selectedCandidate.opening_id || 'JOB-APEX-01',
+      tenant_id: selectedCandidate.tenant_id || selectedJob?.tenant_id || 'govt_polytechnic',
+      interview_token: selectedCandidate.interview_token || null,
+      mode: 'ai_live',
+      status: 'completed',
+      current_stage: stage,
+      stage_label: activeStageMeta.label,
+      vision_engine: visionMode === 'idle' ? 'simulated-hud' : visionMode,
+      ai_source: 'talentpulse-core',
+      transcript: finalChatLog
+        .filter((c) => c.speaker === 'ai' || c.speaker === 'candidate')
+        .map((c) => ({
+          speaker: c.speaker === 'ai' ? 'ai' : 'candidate',
+          text: c.text,
+          wpm: c.speaker === 'ai' ? 0 : avgWpm,
+          filler_count: c.speaker === 'ai' ? 0 : totalFillers,
+          score: c.speaker === 'ai' ? null : compositeScore,
+        })),
+      gaze_focus_pct: gazeScore,
+      gesture_stability_pct: gestureScore,
+      confidence_index: confidenceScore,
+      average_wpm: avgWpm,
+      total_fillers: totalFillers,
+      tab_switches: flags.tab_switches,
+      violation_timeline: violations.map((v) => ({
+        type: v.type,
+        severity: v.severity,
+        detail: v.detail,
+        snapshot_data: v.snapshot_data || null,
+        timestamp: v.timestamp,
+      })),
+    }
+
+    setSaving(true)
+    try {
+      await onSaveEvaluation?.(evalPayload)
+      await onSaveSession?.(sessionPayload)
+      setCutoffBanner({ candidate: selectedCandidate.full_name, score: compositeScore, integrity: integrityScore, passedCutoff })
+      if (passedCutoff) await onRefreshData?.({ silent: true })
+      exitImmersiveStudio()
+      showToast?.(
+        passedCutoff
+          ? `Cutoff passed (${compositeScore}%)! Auto-shortlisted & letter pre-drafted.`
+          : `Interview saved to Atlas (${compositeScore}%).`,
+        'success'
+      )
+    } catch (err) {
+      showToast?.(err?.message || 'Unable to save interview.', 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handlePrimaryAdvance = async () => {
     const combined = `${answerText} ${interimSpeech}`.trim()
+
+    // On final Stage 4, if candidate already answered prior turns & no new text, finish directly
+    if (stage === 4 && !combined && turnEvals.length > 0) {
+      await persistCompletedInterview(turnEvals, chatLog)
+      return
+    }
+
     if (!combined) {
       setComposerOpen(true)
-      showToast?.('Speak into the mic or type your answer first.', 'warning')
+      showToast?.('Speak into your microphone or type your response before advancing.', 'warning')
       return
     }
 
@@ -587,175 +753,51 @@ export function InterviewBotStudio({
             })
           : ''
 
-      setTurnEvals((prev) => [...prev, nextTurn])
-      setChatLog((prev) => {
-        const base =
-          prev.length === 0
-            ? [{ id: 'q-0', speaker: 'ai', stage: activeStageMeta.label, text: currentQuestion }]
-            : prev
-        const appended = [
-          ...base,
-          {
-            id: `a-${Date.now()}`,
-            speaker: 'candidate',
-            text: combined,
-            meta: `${wpm} WPM · ${fillers} filler(s) · Turn Score ${ev.compositeScore}%`,
-          },
-          { id: `fb-${Date.now() + 1}`, speaker: 'coach', text: ev.feedback, score: ev.compositeScore },
-        ]
-        if (nextQ) {
-          const nextMeta = INTERVIEW_STAGES.find((s) => s.step === nextStage) || activeStageMeta
-          appended.push({ id: `q-next-${Date.now() + 2}`, speaker: 'ai', stage: nextMeta.label, text: nextQ })
-        }
-        return appended
-      })
+      const updatedTurns = [...turnEvals, nextTurn]
+      const baseLog =
+        chatLog.length === 0
+          ? [{ id: 'q-0', speaker: 'ai', stage: activeStageMeta.label, text: currentQuestion }]
+          : chatLog
+      const updatedLog = [
+        ...baseLog,
+        {
+          id: `a-${Date.now()}`,
+          speaker: 'candidate',
+          text: combined,
+          meta: `${wpm} WPM · ${fillers} filler(s) · Turn Score ${ev.compositeScore}%`,
+        },
+        { id: `fb-${Date.now() + 1}`, speaker: 'coach', text: ev.feedback, score: ev.compositeScore },
+        ...(nextQ
+          ? [
+              {
+                id: `q-next-${Date.now() + 2}`,
+                speaker: 'ai',
+                stage: (INTERVIEW_STAGES.find((s) => s.step === nextStage) || activeStageMeta).label,
+                text: nextQ,
+              },
+            ]
+          : []),
+      ]
 
-      if (stage < 4) {
-        setStage(nextStage)
-        const resolvedNext = ev.source === 'gemini' && ev.nextQuestion ? ev.nextQuestion : ''
-        setCustomPrompt(resolvedNext)
-        if (handsFreeVoice) speakPrompt(resolvedNext || nextQ, true)
-      } else if (handsFreeVoice) {
-        speakPrompt('All four stages are complete. Click Finish and Save Dossier whenever you are ready.', false)
-      }
-
+      setTurnEvals(updatedTurns)
+      setChatLog(updatedLog)
       setAnswerText('')
       setInterimSpeech('')
       setAnswerSeconds(0)
       setComposerOpen(false)
-      showToast?.(`Stage ${stage} scored (${ev.compositeScore}%).`, 'success')
+      setControlsOpen(false)
+
+      if (stage < 4) {
+        setStage(nextStage)
+        setCustomPrompt('')
+        showToast?.(`Stage ${stage} scored (${ev.compositeScore}%). Moving to Stage ${nextStage}.`, 'success')
+        if (handsFreeVoice) speakPrompt(nextQ, true)
+      } else {
+        // Stage 4 completed -> seamlessly evaluate & persist full interview in one action
+        await persistCompletedInterview(updatedTurns, updatedLog)
+      }
     } finally {
       setEvaluating(false)
-    }
-  }
-
-  const handleFinishAndSave = async () => {
-    if (!selectedCandidate || turnEvals.length === 0) {
-      showToast?.('Complete at least one answer turn first.', 'warning')
-      return
-    }
-
-    const avg = (key) =>
-      Math.round((turnEvals.reduce((sum, t) => sum + (Number(t[key]) || 0), 0) / turnEvals.length) * 10) / 10
-    const avgWpm = Math.round(turnEvals.reduce((s, t) => s + t.wpm, 0) / turnEvals.length)
-    const totalFillers = turnEvals.reduce((s, t) => s + t.fillerCount, 0)
-    const technicalScore = avg('technicalScore')
-    const communicationScore = avg('communicationScore')
-    const starScore = avg('problemSolvingScore')
-    const gestureScore = visionMetrics.gestureScore
-    const confidenceScore = visionMetrics.confidenceScore
-    const gazeScore = visionMetrics.gazeFocusPct
-
-    const compositeScore = Math.round(
-      (technicalScore * 0.3 +
-        starScore * 0.25 +
-        communicationScore * 0.2 +
-        confidenceScore * 0.1 +
-        gestureScore * 0.05 +
-        integrityScore * 0.1) *
-        10
-    ) / 10
-
-    const combinedRedFlags = Array.from(
-      new Set([...turnEvals.flatMap((t) => t.redFlags || []), ...violations.slice(0, 5).map((v) => v.detail)])
-    )
-    const lastTurn = turnEvals[turnEvals.length - 1]
-    const passedCutoff = compositeScore >= 85 && integrityScore >= 80
-    const verdict = passedCutoff
-      ? 'Strong Hire — Auto-Shortlisted & Letter Pre-Drafted'
-      : compositeScore >= 72
-        ? 'Shortlist for Final Panel Review'
-        : 'Needs Technical / Behavioral Reinforcement'
-
-    const evalPayload = {
-      candidate_id: selectedCandidate.candidate_id,
-      opening_id: selectedJob?.opening_id || selectedCandidate.opening_id || 'JOB-APEX-01',
-      tenant_id: selectedCandidate.tenant_id || selectedJob?.tenant_id || 'govt_polytechnic',
-      composite_score: compositeScore,
-      technical_score: technicalScore,
-      communication_score: communicationScore,
-      problem_solving_score: starScore,
-      integrity_score: integrityScore,
-      gesture_score: gestureScore,
-      confidence_score: confidenceScore,
-      gaze_score: gazeScore,
-      cutoff_qualified: passedCutoff,
-      proctoring_flags: flags,
-      red_flags: combinedRedFlags,
-      question_evaluations: turnEvals.map((t) => ({
-        stage: t.stage,
-        question: t.question,
-        answer: t.answer,
-        technical_score: t.technicalScore,
-        communication_score: t.communicationScore,
-        star_score: t.problemSolvingScore,
-        composite_score: t.compositeScore,
-        wpm: t.wpm,
-        filler_count: t.fillerCount,
-        feedback: t.feedback,
-      })),
-      star_breakdown: lastTurn.starBreakdown,
-      acoustic_metrics: {
-        average_wpm: avgWpm,
-        filler_words_count: totalFillers,
-        speech_confidence: Number((confidenceScore / 100).toFixed(2)),
-      },
-      verdict,
-    }
-
-    const sessionPayload = {
-      candidate_id: selectedCandidate.candidate_id,
-      opening_id: selectedJob?.opening_id || selectedCandidate.opening_id || 'JOB-APEX-01',
-      tenant_id: selectedCandidate.tenant_id || selectedJob?.tenant_id || 'govt_polytechnic',
-      interview_token: selectedCandidate.interview_token || null,
-      mode: 'ai_live',
-      status: 'completed',
-      current_stage: stage,
-      stage_label: activeStageMeta.label,
-      vision_engine: visionMode === 'idle' ? 'simulated-hud' : visionMode,
-      ai_source: geminiLive ? 'gemini' : 'local-heuristic',
-      transcript: chatLog
-        .filter((c) => c.speaker === 'ai' || c.speaker === 'candidate')
-        .map((c) => ({
-          speaker: c.speaker === 'ai' ? 'ai' : 'candidate',
-          text: c.text,
-          wpm: c.speaker === 'ai' ? 0 : avgWpm,
-          filler_count: c.speaker === 'ai' ? 0 : totalFillers,
-          score: c.speaker === 'ai' ? null : compositeScore,
-        })),
-      gaze_focus_pct: gazeScore,
-      gesture_stability_pct: gestureScore,
-      confidence_index: confidenceScore,
-      average_wpm: avgWpm,
-      total_fillers: totalFillers,
-      tab_switches: flags.tab_switches,
-      violation_timeline: violations.map((v) => ({
-        type: v.type,
-        severity: v.severity,
-        detail: v.detail,
-        snapshot_data: v.snapshot_data || null,
-        timestamp: v.timestamp,
-      })),
-    }
-
-    setSaving(true)
-    try {
-      await onSaveEvaluation?.(evalPayload)
-      await onSaveSession?.(sessionPayload)
-      setSessionActive(false)
-      setCutoffBanner({ candidate: selectedCandidate.full_name, score: compositeScore, integrity: integrityScore, passedCutoff })
-      if (passedCutoff) await onRefreshData?.({ silent: true })
-      exitImmersiveStudio()
-      showToast?.(
-        passedCutoff
-          ? `Cutoff passed (${compositeScore}%)! Auto-shortlisted & letter pre-drafted.`
-          : `Interview saved to Atlas (${compositeScore}%).`,
-        'success'
-      )
-    } catch (err) {
-      showToast?.(err?.message || 'Unable to save interview.', 'error')
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -778,7 +820,7 @@ export function InterviewBotStudio({
         : 'AI HR Ready — Speak or Type Response'
 
   // =========================================================================
-  // PRE-CALL LOBBY (Dashboard View) vs IMMERSIVE FULL-SCREEN GEMINI LIVE STAGE
+  // PRE-CALL LOBBY (Dashboard View) vs TALENTPULSE IMMERSIVE VOICE STAGE
   // =========================================================================
   return (
     <>
@@ -793,7 +835,7 @@ export function InterviewBotStudio({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span className="hud-pill">
                     <Icons.Sparkles size={13} />
-                    <span>{geminiLive ? 'Gemini Live OmniRoute' : 'OmniRoute AI HR Engine'}</span>
+                    <span>TalentPulse Proprietary AI Engine</span>
                   </span>
                   <span className="hud-pill">MediaPipe Face & Hand Tracking</span>
                 </div>
@@ -805,7 +847,7 @@ export function InterviewBotStudio({
                   TalentPulse AI HR Studio
                 </h1>
                 <p style={{ fontSize: 13.5, color: '#cbd5e1', lineHeight: 1.6 }}>
-                  Launch an immersive Gemini-Live voice interview room with real-time 3D particle presence, MediaPipe eye-contact & hand-gesture tracking, multi-face anti-cheat proctoring, and instant 6-axis STAR evaluation.
+                  Launch TalentPulse AI&apos;s interactive voice interview room with real-time 3D neural visualization, MediaPipe eye-contact & hand-gesture tracking, multi-face anti-cheat proctoring, and instant 6-axis STAR evaluation.
                 </p>
               </div>
 
@@ -815,7 +857,10 @@ export function InterviewBotStudio({
                   className="select-filter-sm"
                   style={{ background: 'rgba(15,23,42,0.85)', color: '#f8fafc', borderColor: 'rgba(148,163,184,0.3)' }}
                   value={selectedCandidate?.candidate_id || ''}
-                  onChange={(e) => setCandidatePick({ base: currentCandidateId, id: e.target.value })}
+                  onChange={(e) => {
+                    setCandidatePick({ base: currentCandidateId, id: e.target.value })
+                    resetInterviewSessionState()
+                  }}
                 >
                   {safeCandidates.map((c) => (
                     <option key={c.candidate_id} value={c.candidate_id}>
@@ -927,7 +972,7 @@ export function InterviewBotStudio({
         </div>
       )}
 
-      {/* FULL-SCREEN IMMERSIVE GEMINI LIVE STUDIO STAGE */}
+      {/* FULL-SCREEN TALENTPULSE AI VOICE STUDIO STAGE */}
       {inStudio && (
         <div ref={stageWrapRef} className="immersive-studio">
           <AiOrbStage state={aiOrbState} audioLevel={audioEnergy} />
@@ -945,20 +990,29 @@ export function InterviewBotStudio({
               </div>
             </div>
 
-            <div className="studio-stage-pills">
-              {INTERVIEW_STAGES.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  className={`studio-stage-pill ${stage === s.step ? 'active' : ''}`}
-                  onClick={() => {
-                    setStage(s.step)
-                    setCustomPrompt('')
-                  }}
-                >
-                  {s.step}. {s.label}
-                </button>
-              ))}
+            <div className="studio-stage-pills" aria-label="Interview stage progress (locked linear progression)">
+              {INTERVIEW_STAGES.map((s) => {
+                const isDone = s.step < stage
+                const isActive = s.step === stage
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    disabled
+                    title={
+                      isDone
+                        ? `Completed Stage ${s.step}`
+                        : isActive
+                        ? `Current Stage ${s.step}`
+                        : `Locked — complete Stage ${stage} first`
+                    }
+                    className={`studio-stage-pill ${isActive ? 'active' : isDone ? 'done' : 'locked'}`}
+                  >
+                    {isDone ? '✓ ' : `${s.step}. `}
+                    {s.label}
+                  </button>
+                )
+              })}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1145,72 +1199,91 @@ export function InterviewBotStudio({
             </div>
           )}
 
-          {/* Google Meet / Gemini Live Bottom Control Dock */}
-          <div className="studio-dock">
-            <button
-              type="button"
-              className={`studio-dock-btn ${handsFreeVoice ? 'active' : ''}`}
-              onClick={() => setHandsFreeVoice((p) => !p)}
-              title="Toggle auto voice readout & auto-listen loop"
-            >
-              <Icons.Sparkles size={14} />
-              <span>Voice Loop: {handsFreeVoice ? 'Auto' : 'Manual'}</span>
-            </button>
+          {/* Optional Audio/Camera Popover Menu */}
+          {controlsOpen && (
+            <div className="studio-controls-popover">
+              <button
+                type="button"
+                className={`studio-dock-btn ${handsFreeVoice ? 'active' : ''}`}
+                onClick={() => setHandsFreeVoice((p) => !p)}
+              >
+                <Icons.Sparkles size={14} />
+                <span>Auto-Voice: {handsFreeVoice ? 'On' : 'Manual'}</span>
+              </button>
+              <button
+                type="button"
+                className="studio-dock-btn"
+                onClick={() => {
+                  speakPrompt(currentQuestion, false)
+                  setControlsOpen(false)
+                }}
+              >
+                <Icons.Play size={14} />
+                <span>Replay Question</span>
+              </button>
+              <button
+                type="button"
+                className={`studio-dock-btn ${mediaStream ? 'active' : ''}`}
+                onClick={activateCameraAndVision}
+              >
+                <Icons.Video size={14} />
+                <span>{mediaStream ? 'Camera: On' : 'Enable Camera'}</span>
+              </button>
+            </div>
+          )}
 
+          {/* Clean Single-Row Bottom Control Dock (4 Focused Actions) */}
+          <div className="studio-dock">
             <button
               type="button"
               className={`studio-dock-btn ${dictating ? 'danger' : ''}`}
               onClick={toggleDictationManual}
             >
               <Icons.Mic size={15} />
-              <span>{dictating ? 'Stop Mic' : 'Speak (Mic)'}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`studio-dock-btn ${mediaStream ? 'active' : ''}`}
-              onClick={activateCameraAndVision}
-            >
-              <Icons.Video size={15} />
-              <span>{mediaStream ? 'Camera On' : 'Camera'}</span>
-            </button>
-
-            <button
-              type="button"
-              className="studio-dock-btn"
-              onClick={() => speakPrompt(currentQuestion, false)}
-            >
-              <Icons.Play size={14} />
-              <span>Repeat Question</span>
-            </button>
-
-            <button
-              type="button"
-              className={`studio-dock-btn ${composerOpen ? 'active' : ''}`}
-              onClick={() => setComposerOpen((p) => !p)}
-            >
-              <Icons.FileText size={14} />
-              <span>Type Answer</span>
+              <span>{dictating ? 'Listening... (Stop)' : 'Speak Answer'}</span>
             </button>
 
             <button
               type="button"
               className="studio-dock-btn primary"
-              disabled={evaluating}
-              onClick={handleSubmitAnswer}
+              disabled={evaluating || saving}
+              onClick={handlePrimaryAdvance}
             >
-              <Icons.Send size={14} />
-              <span>{evaluating ? 'Scoring...' : stage < 4 ? 'Submit & Next Stage' : 'Submit Final Turn'}</span>
+              {stage < 4 ? <Icons.Send size={14} /> : <Icons.Award size={14} />}
+              <span>
+                {saving
+                  ? 'Saving Interview...'
+                  : evaluating
+                  ? 'Scoring...'
+                  : stage < 4
+                  ? 'Next Question →'
+                  : 'Finish & Submit'}
+              </span>
             </button>
 
             <button
               type="button"
-              className="studio-dock-btn active"
-              disabled={saving || turnEvals.length === 0}
-              onClick={handleFinishAndSave}
+              className={`studio-dock-btn ${composerOpen ? 'active' : ''}`}
+              onClick={() => {
+                setComposerOpen((p) => !p)
+                setControlsOpen(false)
+              }}
             >
-              <Icons.Award size={14} />
-              <span>{saving ? 'Saving...' : 'Finish & Save Dossier'}</span>
+              <Icons.FileText size={14} />
+              <span>{composerOpen ? 'Hide Keyboard' : 'Type Answer'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`studio-dock-btn ${controlsOpen ? 'active' : ''}`}
+              onClick={() => {
+                setControlsOpen((p) => !p)
+                setComposerOpen(false)
+              }}
+              aria-label="Audio and camera options"
+            >
+              <Icons.Settings size={14} />
+              <span>Options</span>
             </button>
           </div>
         </div>

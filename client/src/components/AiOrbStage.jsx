@@ -183,7 +183,7 @@ export function AiOrbStage({ state = 'idle', audioLevel = 25 }) {
       ctx.arc(cx, cy, pulseRadius * 2.3, 0, Math.PI * 2)
       ctx.fill()
 
-      // 3. 3D Rotating Neon Ribbon Sphere (Gemini-style glowing interlaced rings)
+      // 3. 3D Rotating Neon Ribbon Sphere (TalentPulse proprietary holographic orb rings)
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
 

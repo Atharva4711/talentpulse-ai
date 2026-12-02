@@ -10,8 +10,6 @@ import {
 import { CompetencyRadar } from './Charts.jsx'
 import { Icons } from './Icons.jsx'
 
-const GEMINI_KEY_STORAGE = 'tp_gemini_api_key'
-
 const DEMO_ACCOUNTS = [
   {
     id: 'demo-poly-hr',
@@ -95,28 +93,6 @@ function getAtsTierClass(score) {
   if (score >= 75) return 'high'
   if (score >= 50) return 'medium'
   return 'low'
-}
-
-function readGeminiKey() {
-  try {
-    return window.localStorage?.getItem(GEMINI_KEY_STORAGE) || ''
-  } catch {
-    return ''
-  }
-}
-
-function writeGeminiKey(val) {
-  try {
-    const cleaned = String(val || '').trim()
-    if (!window.localStorage) return
-    if (cleaned) {
-      window.localStorage.setItem(GEMINI_KEY_STORAGE, cleaned)
-    } else {
-      window.localStorage.removeItem(GEMINI_KEY_STORAGE)
-    }
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
 }
 
 function ModalShell({ onClose, title, subtitle, size = 'md', busy = false, children, footer }) {
@@ -1413,13 +1389,11 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [tenantId, setTenantId] = useState('govt_polytechnic')
-  const [geminiKey, setGeminiKey] = useState(() => readGeminiKey())
   const [challengeQuestion, setChallengeQuestion] = useState('')
   const [challengeToken, setChallengeToken] = useState('')
   const [challengeAnswer, setChallengeAnswer] = useState('')
   const [honeypot, setHoneypot] = useState('')
   const [error, setError] = useState('')
-  const [statusMsg, setStatusMsg] = useState('')
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -1437,8 +1411,6 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
 
   const performLogin = async (loginEmail, loginPassword, loginTenant = '') => {
     setError('')
-    setStatusMsg('')
-    writeGeminiKey(geminiKey)
 
     const cleanEmail = String(loginEmail || '').trim().toLowerCase()
     if (!cleanEmail || !loginPassword) {
@@ -1491,7 +1463,6 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
     e.preventDefault()
     if (authMode === 'register') {
       setError('')
-      setStatusMsg('')
       if (!regName.trim() || !email.trim() || password.length < 8) {
         setError('Provide Full Name, Email, and Password (min 8 characters).')
         return
@@ -1534,20 +1505,11 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
     await performLogin(account.email, account.password, account.tenant_id)
   }
 
-  const handleSaveGeminiKey = () => {
-    writeGeminiKey(geminiKey)
-    setStatusMsg(
-      geminiKey.trim()
-        ? 'Gemini API key saved locally (tp_gemini_api_key).'
-        : 'Gemini API key cleared — using local heuristic simulator.'
-    )
-  }
-
   return (
     <ModalShell
       onClose={onClose}
-      title={currentUser ? 'Workspace Session & AI Key' : 'Sign In or Register — TalentPulse AI'}
-      subtitle="Cryptographically authenticated multi-tenant sessions across Government Polytechnic & Apex Systems."
+      title={currentUser ? 'Workspace Session & Security' : 'Sign In or Register — TalentPulse AI'}
+      subtitle="Cryptographically authenticated sessions across Government Polytechnic & Apex Systems."
       size="md"
       busy={loading}
       footer={
@@ -1603,8 +1565,8 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
 
         <div>
           <div className="form-label" style={{ marginBottom: 8 }}>
-            <span>1-Click Demo Credentials</span>
-            <span className="form-hint">Instant Signed JWT Role & Tenant Switch</span>
+            <span>1-Click Demo Workspaces</span>
+            <span className="form-hint">Instant Role & Tenant Access</span>
           </div>
           <div className="demo-creds-grid">
             {DEMO_ACCOUNTS.map((acc) => (
@@ -1649,12 +1611,6 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
 
         <form id="auth-signin-form" className="form-grid" onSubmit={handleFormSubmit}>
           {error && <div className="form-error form-field--full">{error}</div>}
-          {statusMsg && (
-            <div className="tag-matched form-field--full" style={{ borderRadius: 10, padding: '8px 12px' }}>
-              <Icons.Check size={14} />
-              <span>{statusMsg}</span>
-            </div>
-          )}
 
           {authMode === 'register' && (
             <>
@@ -1689,7 +1645,7 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
               id="auth-email"
               className="form-input"
               type="email"
-              placeholder="principal@govtpoly.ac.in"
+              placeholder="name@organization.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -1707,21 +1663,20 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
             />
           </div>
 
-          <div className="form-field form-field--full">
-            <label className="form-label" htmlFor="auth-tenant">
-              {authMode === 'register' ? 'Organization Tenant *' : 'Tenant Scope (Optional)'}
-            </label>
-            <select
-              id="auth-tenant"
-              className="form-select"
-              value={tenantId}
-              onChange={(e) => setTenantId(e.target.value)}
-            >
-              {authMode === 'login' && <option value="">Auto-detect from account</option>}
-              <option value="govt_polytechnic">Government Polytechnic (govt_polytechnic)</option>
-              <option value="apex_systems">Apex Software Systems (apex_systems)</option>
-            </select>
-          </div>
+          {authMode === 'register' && (
+            <div className="form-field form-field--full">
+              <label className="form-label" htmlFor="auth-tenant">Organization *</label>
+              <select
+                id="auth-tenant"
+                className="form-select"
+                value={tenantId}
+                onChange={(e) => setTenantId(e.target.value)}
+              >
+                <option value="govt_polytechnic">Government Polytechnic Institute (PCET)</option>
+                <option value="apex_systems">Apex Software Systems</option>
+              </select>
+            </div>
+          )}
 
           {authMode === 'register' && challengeQuestion && (
             <div className="form-field form-field--full">
@@ -1746,31 +1701,6 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
               />
             </div>
           )}
-
-          <div className="form-field form-field--full">
-            <label className="form-label" htmlFor="auth-gemini-key">
-              <span>Optional Gemini API Key</span>
-              <span className="form-hint">Stored in localStorage (tp_gemini_api_key)</span>
-            </label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                id="auth-gemini-key"
-                className="form-input"
-                type="password"
-                placeholder="AIza... (leave blank for local heuristic simulator)"
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-              />
-              <button
-                type="button"
-                className="secondary-action-btn"
-                onClick={handleSaveGeminiKey}
-                disabled={loading}
-              >
-                Save Key
-              </button>
-            </div>
-          </div>
         </form>
       </div>
     </ModalShell>
@@ -1778,7 +1708,7 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
 }
 
 /**
- * Authentication & Gemini API Key Configuration Modal with 1-click demo login buttons.
+ * Cryptographic Authentication & Demo Workspace Modal.
  */
 export function AuthModal({ isOpen, onClose, currentUser, onLoginSuccess, onLogout }) {
   if (!isOpen) return null

@@ -785,7 +785,7 @@ export function CandidateView({
     return (
       <SettingsView
         title="Candidate Account & Preferences"
-        subtitle="Manage display theme, candidate session credentials, and Gemini API configuration."
+        subtitle="Manage display theme, candidate session credentials, and TalentPulse security status."
         theme={theme}
         toggleTheme={toggleTheme}
         dataMode={dataMode}

@@ -313,13 +313,13 @@ export function SettingsView({
                 {getTenantLabel(currentUser.tenant_id)}
               </>
             ) : (
-              'Sign in with institutional or corporate credentials, switch 1-click demo accounts, or configure your Gemini API key.'
+              'Sign in with institutional or corporate credentials, or test workspaces with 1-click Demo Accounts.'
             )}
           </div>
           <div>
             <button type="button" className="secondary-action-btn" onClick={onOpenAuth}>
               <Icons.LogIn size={15} />
-              <span>{currentUser ? 'Manage Account & Gemini Key' : 'Sign In / Switch Account'}</span>
+              <span>{currentUser ? 'Manage Account Session' : 'Sign In / Switch Account'}</span>
             </button>
           </div>
         </div>
