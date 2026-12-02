@@ -148,7 +148,9 @@ body {
 .app-container {
   display: flex;
   width: 100%;
+  max-width: 100%;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 /* Sidebar Styles */
@@ -665,7 +667,7 @@ body {
 /* Section Grids */
 .grid-middle {
   display: grid;
-  grid-template-columns: 2.2fr 1.3fr 1.5fr;
+  grid-template-columns: 1.9fr 1.72fr 1.38fr;
   gap: 20px;
 }
 
@@ -677,7 +679,7 @@ body {
 
 .grid-institution-middle {
   display: grid;
-  grid-template-columns: 2.2fr 1.3fr;
+  grid-template-columns: 2.05fr 1.45fr;
   gap: 20px;
 }
 
@@ -696,6 +698,8 @@ body {
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header-row {
@@ -803,13 +807,14 @@ body {
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 /* Donut Chart Visual */
 .donut-container {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   flex: 1;
 }
 
@@ -846,13 +851,15 @@ body {
   flex-direction: column;
   gap: 8px;
   flex: 1;
+  min-width: 0;
 }
 
 .donut-legend-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 11.5px;
 }
 
 .donut-lbl-part {
@@ -861,6 +868,10 @@ body {
   gap: 6px;
   color: var(--text-body);
   font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .donut-count-part {
@@ -1179,9 +1190,10 @@ body {
     z-index: 110;
   }
   .topbar {
-    padding: 12px 16px;
+    padding: 10px 14px;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
+    max-width: 100%;
   }
   .search-box {
     order: 3;
@@ -1190,19 +1202,44 @@ body {
     min-width: 0;
   }
   .topbar-actions {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 100%;
     flex-wrap: wrap;
     gap: 8px;
     margin-left: auto;
+    justify-content: flex-end;
   }
   .role-switcher-pill {
     max-width: 100%;
     overflow-x: auto;
   }
+  .user-profile-badge {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .user-info {
+    min-width: 0;
+  }
+  .user-name,
+  .user-role {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 150px;
+  }
   .dashboard-content {
-    padding: 16px;
+    padding: 14px;
   }
   .kpi-grid {
     grid-template-columns: 1fr;
+  }
+  .donut-container {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .data-table-wrap {
+    max-width: 100%;
   }
 }
 
