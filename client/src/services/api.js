@@ -193,6 +193,14 @@ export const api = {
     return unwrapData(res);
   },
 
+  async updateOpeningBlueprint(id, blueprint) {
+    const res = await request(`/openings/${encodeURIComponent(id)}/blueprint`, {
+      method: 'PATCH',
+      body: JSON.stringify({ interview_blueprint: blueprint })
+    });
+    return unwrapData(res);
+  },
+
   /** Candidates */
   async getCandidates(filters = {}) {
     const res = await request(`/candidates${buildQuery(filters)}`);
@@ -257,6 +265,14 @@ export const api = {
 
   async getEvaluationByCandidate(candidateId) {
     const res = await request(`/evaluations/${encodeURIComponent(candidateId)}`);
+    return unwrapData(res);
+  },
+
+  async scoreInterviewTurn(payload) {
+    const res = await request('/evaluations/score-turn', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
     return unwrapData(res);
   },
 

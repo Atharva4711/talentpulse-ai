@@ -7,6 +7,11 @@ import {
   computeCohortRanks,
   getHireSignalClass,
 } from '../utils/atsEngine.js'
+import {
+  generateBlueprintDraft,
+  INTERVIEW_STAGES,
+  SUBJECT_CATALOG,
+} from '../utils/aiGateway.js'
 import { CompetencyRadar } from './Charts.jsx'
 import { Icons } from './Icons.jsx'
 
@@ -152,6 +157,12 @@ function PostJobModalContent({ onClose, onSubmit, defaultTenant }) {
   const [minExperienceYears, setMinExperienceYears] = useState('1')
   const [vacancies, setVacancies] = useState('1')
   const [salaryRange, setSalaryRange] = useState('')
+  const [difficultyLevel, setDifficultyLevel] = useState('intermediate')
+  const [sourceMode, setSourceMode] = useState('hybrid')
+  const [strictness, setStrictness] = useState('balanced')
+  const [passCutoffPct, setPassCutoffPct] = useState('85')
+  const [subjectsText, setSubjectsText] = useState('')
+  const [autoDraftBlueprint, setAutoDraftBlueprint] = useState(true)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -168,6 +179,15 @@ function PostJobModalContent({ onClose, onSubmit, defaultTenant }) {
     [skillsText]
   )
 
+  const toggleSubjectTag = (subj) => {
+    const current = subjectsText.split(',').map((s) => s.trim()).filter(Boolean)
+    const exists = current.some((s) => s.toLowerCase() === subj.toLowerCase())
+    const next = exists
+      ? current.filter((s) => s.toLowerCase() !== subj.toLowerCase())
+      : [...current, subj]
+    setSubjectsText(next.join(', '))
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!title.trim() || !department.trim() || !description.trim()) {
@@ -180,6 +200,33 @@ function PostJobModalContent({ onClose, onSubmit, defaultTenant }) {
     }
 
     const prefix = tenantId === 'apex_systems' ? 'APEX' : 'POLY'
+    const chosenSubjects = subjectsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((name) => ({ name, weight: 25 }))
+    const blueprint = autoDraftBlueprint
+      ? generateBlueprintDraft({
+          title: title.trim(),
+          department: department.trim(),
+          required_skills: parsedSkills,
+          subjects: chosenSubjects,
+          difficulty_level: difficultyLevel,
+          source_mode: sourceMode,
+          strictness,
+          pass_cutoff_pct: Number(passCutoffPct) || 85,
+          min_integrity_pct: 80,
+        })
+      : {
+          difficulty_level: difficultyLevel,
+          source_mode: sourceMode,
+          strictness,
+          pass_cutoff_pct: Math.max(40, Math.min(98, Number(passCutoffPct) || 85)),
+          min_integrity_pct: 80,
+          subjects: chosenSubjects,
+          question_bank: [],
+        }
+
     const payload = {
       opening_id: `JOB-${prefix}-${String(Date.now()).slice(-4)}`,
       title: title.trim(),
@@ -191,6 +238,7 @@ function PostJobModalContent({ onClose, onSubmit, defaultTenant }) {
       vacancies: Math.max(1, Number(vacancies) || 1),
       salary_range: salaryRange.trim() || 'Competitive CTC',
       status: 'active',
+      interview_blueprint: blueprint,
     }
 
     try {
@@ -336,6 +384,91 @@ function PostJobModalContent({ onClose, onSubmit, defaultTenant }) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
+          </div>
+
+          <div className="form-field form-field--full blueprint-inline-box">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+              <span className="form-label" style={{ marginBottom: 0 }}>
+                <Icons.Sparkles size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+                Interview Criteria, Difficulty & Question Baseline
+              </span>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={autoDraftBlueprint}
+                  onChange={(e) => setAutoDraftBlueprint(e.target.checked)}
+                />
+                <span>Auto-generate editable Stage 1–4 Questions & Model Answers</span>
+              </label>
+            </div>
+
+            <div className="form-grid" style={{ gap: 10 }}>
+              <div className="form-field">
+                <label className="form-label" htmlFor="pj-diff">Difficulty Level</label>
+                <select id="pj-diff" className="form-select" value={difficultyLevel} onChange={(e) => setDifficultyLevel(e.target.value)}>
+                  <option value="foundation">Foundation (Junior / Entry)</option>
+                  <option value="intermediate">Intermediate (Standard)</option>
+                  <option value="senior_hard">Senior-Hard (Architecture & Scale)</option>
+                  <option value="adaptive_ladder">Adaptive Ladder (Dynamic)</option>
+                </select>
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="pj-mode">Question Mode</label>
+                <select id="pj-mode" className="form-select" value={sourceMode} onChange={(e) => setSourceMode(e.target.value)}>
+                  <option value="hybrid">Hybrid Mix (Baseline Bank + Adaptive)</option>
+                  <option value="custom_bank">Custom Question Bank Only</option>
+                  <option value="auto">Auto-Generated from Role & Subjects</option>
+                </select>
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="pj-strict">Engine Strictness</label>
+                <select id="pj-strict" className="form-select" value={strictness} onChange={(e) => setStrictness(e.target.value)}>
+                  <option value="lenient">Lenient (+3% Concept Buffer)</option>
+                  <option value="balanced">Balanced (Enterprise Standard)</option>
+                  <option value="strict">Strict (-4% High Rigor)</option>
+                </select>
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="pj-cutoff">Auto-Shortlist Cutoff (%)</label>
+                <input
+                  id="pj-cutoff"
+                  className="form-input"
+                  type="number"
+                  min="40"
+                  max="98"
+                  value={passCutoffPct}
+                  onChange={(e) => setPassCutoffPct(e.target.value)}
+                />
+              </div>
+              <div className="form-field form-field--full">
+                <label className="form-label" htmlFor="pj-subjects">Target Subjects / Evaluation Topics</label>
+                <input
+                  id="pj-subjects"
+                  className="form-input"
+                  type="text"
+                  placeholder="e.g., Database Management (DBMS), Data Structures, Pedagogy"
+                  value={subjectsText}
+                  onChange={(e) => setSubjectsText(e.target.value)}
+                />
+                <div className="tag-list" style={{ marginTop: 6 }}>
+                  {SUBJECT_CATALOG.slice(0, 6).map((subj) => {
+                    const active = subjectsText.toLowerCase().includes(subj.toLowerCase())
+                    return (
+                      <button
+                        key={subj}
+                        type="button"
+                        className={`filter-pill ${active ? 'active' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        onClick={() => toggleSubjectTag(subj)}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {subj}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </form>
@@ -956,7 +1089,12 @@ function CandidateDossierContent({
                       <div className="ats-gauge-header">
                         <div>
                           <div className="card-title">Composite AI Verdict</div>
-                          <div className="form-hint">{evaluation.verdict}</div>
+                          <div className="form-hint">
+                            {evaluation.verdict}
+                            {evaluation.baseline_coverage_avg !== null && evaluation.baseline_coverage_avg !== undefined
+                              ? ` · Baseline Coverage: ${evaluation.baseline_coverage_avg}%`
+                              : ''}
+                          </div>
                         </div>
                         <div className="ats-score-value">
                           {Math.round(Number(evaluation.composite_score) || 0)}%
@@ -1034,12 +1172,33 @@ function CandidateDossierContent({
                     </div>
                     {evaluation.question_evaluations.map((qe, idx) => (
                       <div key={idx} className="transcript-entry">
-                        <div className="transcript-speaker" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span>{qe.stage || `Turn ${idx + 1}`} · Score {qe.composite_score}%</span>
+                        <div className="transcript-speaker" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                          <span>
+                            {qe.stage || `Turn ${idx + 1}`} · Score {qe.composite_score}%
+                            {qe.baseline_coverage_pct !== null && qe.baseline_coverage_pct !== undefined
+                              ? ` · Baseline Match ${qe.baseline_coverage_pct}%`
+                              : ''}
+                          </span>
                           <span className="form-hint">{qe.wpm || 130} WPM · {qe.filler_count ?? 0} fillers</span>
                         </div>
                         <div style={{ fontWeight: 700, marginBottom: 4 }}>{qe.question}</div>
                         <div style={{ marginBottom: 4 }}>{qe.answer}</div>
+                        {(Array.isArray(qe.matched_concepts) && qe.matched_concepts.length > 0) ||
+                        (Array.isArray(qe.missed_concepts) && qe.missed_concepts.length > 0) ? (
+                          <div className="tag-list" style={{ marginTop: 6, marginBottom: 4 }}>
+                            {(qe.matched_concepts || []).map((c) => (
+                              <span key={`mc-${idx}-${c}`} className="tag-matched">✓ {c}</span>
+                            ))}
+                            {(qe.missed_concepts || []).map((c) => (
+                              <span key={`ms-${idx}-${c}`} className="tag-missing">Missed: {c}</span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {qe.model_answer_excerpt && (
+                          <div className="form-hint" style={{ marginTop: 4 }}>
+                            <strong>HR Baseline Reference:</strong> {qe.model_answer_excerpt}
+                          </div>
+                        )}
                         {qe.feedback && <div className="form-hint">AI Feedback: {qe.feedback}</div>}
                       </div>
                     ))}
@@ -1719,6 +1878,427 @@ export function AuthModal({ isOpen, onClose, currentUser, onLoginSuccess, onLogo
       currentUser={currentUser}
       onLoginSuccess={onLoginSuccess}
       onLogout={onLogout}
+    />
+  )
+}
+
+function InterviewBlueprintModalContent({ opening, onClose, onSave }) {
+  const initialBp = opening?.interview_blueprint || {}
+  const [difficultyLevel, setDifficultyLevel] = useState(initialBp.difficulty_level || 'intermediate')
+  const [sourceMode, setSourceMode] = useState(initialBp.source_mode || 'hybrid')
+  const [strictness, setStrictness] = useState(initialBp.strictness || 'balanced')
+  const [passCutoffPct, setPassCutoffPct] = useState(String(initialBp.pass_cutoff_pct ?? 85))
+  const [minIntegrityPct, setMinIntegrityPct] = useState(String(initialBp.min_integrity_pct ?? 80))
+  const [subjects, setSubjects] = useState(() =>
+    Array.isArray(initialBp.subjects) && initialBp.subjects.length > 0
+      ? initialBp.subjects
+      : (Array.isArray(opening?.required_skills) ? opening.required_skills.slice(0, 4) : []).map((name, idx) => ({
+          name,
+          weight: idx === 0 ? 35 : idx === 1 ? 30 : idx === 2 ? 20 : 15,
+        }))
+  )
+  const [customSubject, setCustomSubject] = useState('')
+  const [questionBank, setQuestionBank] = useState(() =>
+    Array.isArray(initialBp.question_bank) ? initialBp.question_bank : []
+  )
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const addSubject = (nameInput) => {
+    const clean = String(nameInput || '').trim()
+    if (!clean) return
+    setSubjects((prev) => {
+      if (prev.some((s) => s.name.toLowerCase() === clean.toLowerCase())) return prev
+      return [...prev, { name: clean, weight: 25 }]
+    })
+    setCustomSubject('')
+  }
+
+  const removeSubject = (name) => {
+    setSubjects((prev) => prev.filter((s) => s.name !== name))
+  }
+
+  const updateSubjectWeight = (name, weight) => {
+    setSubjects((prev) =>
+      prev.map((s) => (s.name === name ? { ...s, weight: Math.max(1, Math.min(100, Number(weight) || 25)) } : s))
+    )
+  }
+
+  const handleAutoDraft = () => {
+    const generated = generateBlueprintDraft({
+      title: opening?.title || 'Role Candidate',
+      department: opening?.department || 'Engineering',
+      required_skills: opening?.required_skills || [],
+      subjects,
+      difficulty_level: difficultyLevel,
+      source_mode: sourceMode,
+      strictness,
+      pass_cutoff_pct: Number(passCutoffPct) || 85,
+      min_integrity_pct: Number(minIntegrityPct) || 80,
+    })
+    if (subjects.length === 0) setSubjects(generated.subjects)
+    setQuestionBank(generated.question_bank)
+    setError('')
+  }
+
+  const handleAddQuestion = () => {
+    setQuestionBank((prev) => [
+      ...prev,
+      {
+        question_id: `Q-${Date.now().toString().slice(-4)}-${prev.length + 1}`,
+        stage: Math.min(4, (prev.length % 4) + 1),
+        subject: subjects[0]?.name || opening?.required_skills?.[0] || 'Core Topic',
+        difficulty: difficultyLevel,
+        question: '',
+        model_answer: '',
+        must_hit_concepts: [],
+        red_flag_pitfalls: [],
+        weight: 25,
+      },
+    ])
+  }
+
+  const updateQuestionField = (idx, key, val) => {
+    setQuestionBank((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [key]: val } : item))
+    )
+  }
+
+  const removeQuestion = (idx) => {
+    setQuestionBank((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const handleSaveSubmit = async (e) => {
+    e.preventDefault()
+    const validQuestions = questionBank.filter((q) => String(q.question || '').trim().length >= 6)
+    if (sourceMode === 'custom_bank' && validQuestions.length === 0) {
+      setError('Add or auto-generate at least one question before selecting "Custom Bank Only".')
+      return
+    }
+
+    const payload = {
+      difficulty_level: difficultyLevel,
+      source_mode: sourceMode,
+      strictness,
+      pass_cutoff_pct: Math.max(40, Math.min(98, Number(passCutoffPct) || 85)),
+      min_integrity_pct: Math.max(40, Math.min(100, Number(minIntegrityPct) || 80)),
+      subjects: subjects.map((s) => ({
+        name: s.name,
+        weight: Math.max(1, Math.min(100, Number(s.weight) || 25)),
+      })),
+      question_bank: validQuestions.map((q, idx) => ({
+        question_id: q.question_id || `QST-${idx + 1}`,
+        stage: Math.max(1, Math.min(4, Number(q.stage) || 2)),
+        subject: String(q.subject || 'General').trim(),
+        difficulty: q.difficulty || difficultyLevel,
+        question: String(q.question || '').trim(),
+        model_answer: String(q.model_answer || '').trim(),
+        must_hit_concepts: Array.isArray(q.must_hit_concepts)
+          ? q.must_hit_concepts
+          : String(q.must_hit_concepts || '').split(',').map((s) => s.trim()).filter(Boolean),
+        red_flag_pitfalls: Array.isArray(q.red_flag_pitfalls)
+          ? q.red_flag_pitfalls
+          : String(q.red_flag_pitfalls || '').split(',').map((s) => s.trim()).filter(Boolean),
+        weight: Math.max(5, Math.min(100, Number(q.weight) || 25)),
+      })),
+    }
+
+    try {
+      setSaving(true)
+      setError('')
+      await onSave?.(opening.opening_id, payload)
+      onClose?.()
+    } catch (err) {
+      setError(err?.message || 'Unable to save interview blueprint.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <ModalShell
+      onClose={onClose}
+      title={`Interview Blueprint & Question Baselines — ${opening?.title || ''}`}
+      subtitle={`${opening?.opening_id || ''} · Configure difficulty, target subjects, rubric strictness & protected model answers`}
+      size="lg"
+      busy={saving}
+      footer={
+        <>
+          <button type="button" className="secondary-action-btn" onClick={onClose} disabled={saving}>
+            Cancel
+          </button>
+          <button type="submit" form="blueprint-form" className="primary-action-btn" disabled={saving}>
+            <Icons.Check size={15} />
+            <span>{saving ? 'Saving to Atlas...' : 'Save Blueprint & Baselines'}</span>
+          </button>
+        </>
+      }
+    >
+      <form id="blueprint-form" className="modal-body" onSubmit={handleSaveSubmit} style={{ gap: 16 }}>
+        {error && <div className="form-error">{error}</div>}
+
+        <div className="form-grid" style={{ gap: 12 }}>
+          <div className="form-field">
+            <label className="form-label" htmlFor="bp-diff">Difficulty Level</label>
+            <select id="bp-diff" className="form-select" value={difficultyLevel} onChange={(e) => setDifficultyLevel(e.target.value)}>
+              <option value="foundation">Foundation (Entry / Basics)</option>
+              <option value="intermediate">Intermediate (Standard Panel)</option>
+              <option value="senior_hard">Senior-Hard (Architecture & Edge Cases)</option>
+              <option value="adaptive_ladder">Adaptive Ladder (Progressive)</option>
+            </select>
+          </div>
+          <div className="form-field">
+            <label className="form-label" htmlFor="bp-src">Question Delivery Mode</label>
+            <select id="bp-src" className="form-select" value={sourceMode} onChange={(e) => setSourceMode(e.target.value)}>
+              <option value="hybrid">Hybrid (Custom Bank + Adaptive Follow-Ups)</option>
+              <option value="custom_bank">Custom Question Bank Only</option>
+              <option value="auto">Auto-Generated from Subjects & Skills</option>
+            </select>
+          </div>
+          <div className="form-field">
+            <label className="form-label" htmlFor="bp-strict">Grading Strictness</label>
+            <select id="bp-strict" className="form-select" value={strictness} onChange={(e) => setStrictness(e.target.value)}>
+              <option value="lenient">Lenient (+3% Concept Tolerance)</option>
+              <option value="balanced">Balanced (Standard Model Coverage)</option>
+              <option value="strict">Strict (-4% High Rigor)</option>
+            </select>
+          </div>
+          <div className="form-field">
+            <label className="form-label" htmlFor="bp-cut">Pass Cutoff % / Min Integrity %</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                id="bp-cut"
+                className="form-input"
+                type="number"
+                min="40"
+                max="98"
+                title="Pass Cutoff %"
+                value={passCutoffPct}
+                onChange={(e) => setPassCutoffPct(e.target.value)}
+              />
+              <input
+                className="form-input"
+                type="number"
+                min="40"
+                max="100"
+                title="Min Integrity %"
+                value={minIntegrityPct}
+                onChange={(e) => setMinIntegrityPct(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Subjects & Weights */}
+        <div className="blueprint-inline-box">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+            <span className="form-label" style={{ marginBottom: 0 }}>Subjects & Topic Weights ({subjects.length})</span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="form-input"
+                style={{ padding: '5px 10px', fontSize: 12, width: 190 }}
+                type="text"
+                placeholder="Add custom subject..."
+                value={customSubject}
+                onChange={(e) => setCustomSubject(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addSubject(customSubject)
+                  }
+                }}
+              />
+              <button type="button" className="secondary-action-btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => addSubject(customSubject)}>
+                + Add
+              </button>
+            </div>
+          </div>
+
+          <div className="tag-list" style={{ marginBottom: 8 }}>
+            {SUBJECT_CATALOG.map((cat) => {
+              const selected = subjects.some((s) => s.name.toLowerCase() === cat.toLowerCase())
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`filter-pill ${selected ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={() => (selected ? removeSubject(subjects.find((s) => s.name.toLowerCase() === cat.toLowerCase()).name) : addSubject(cat))}
+                >
+                  {selected ? '✓ ' : '+ '}
+                  {cat}
+                </button>
+              )
+            })}
+          </div>
+
+          {subjects.length > 0 && (
+            <div className="blueprint-subjects-grid">
+              {subjects.map((sub) => (
+                <div key={sub.name} className="blueprint-subject-chip">
+                  <span style={{ fontWeight: 600, fontSize: 12 }}>{sub.name}</span>
+                  <input
+                    type="number"
+                    min="5"
+                    max="100"
+                    className="form-input"
+                    style={{ width: 58, padding: '3px 6px', fontSize: 11.5 }}
+                    value={sub.weight}
+                    onChange={(e) => updateSubjectWeight(sub.name, e.target.value)}
+                    title="Weight %"
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>%</span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => removeSubject(sub.name)}
+                    aria-label={`Remove ${sub.name}`}
+                  >
+                    <Icons.X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Questions & Model Answers */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div className="card-title">Framed Questions & Model Answer Baselines ({questionBank.length})</div>
+            <div className="form-hint">
+              Model answers & must-hit concepts stay protected on the server during interviews and power hybrid AI grading + Stage 4 probes.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="secondary-action-btn" onClick={handleAutoDraft}>
+              <Icons.Sparkles size={14} />
+              <span>Auto-Generate Draft Questions & Model Answers</span>
+            </button>
+            <button type="button" className="primary-action-btn" onClick={handleAddQuestion}>
+              <Icons.Plus size={14} />
+              <span>Add Custom Question</span>
+            </button>
+          </div>
+        </div>
+
+        {questionBank.length === 0 ? (
+          <div className="empty-state-box">
+            <Icons.FileText size={22} />
+            <strong>No Custom Questions Defined Yet</strong>
+            <span>Click "Auto-Generate Draft Questions & Model Answers" to populate Stage 1–4 questions tailored to your selected difficulty and subjects, or add one manually.</span>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {questionBank.map((q, idx) => (
+              <div key={q.question_id || idx} className="blueprint-q-card">
+                <div className="blueprint-q-header">
+                  <strong>Question #{idx + 1}</strong>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <select
+                      className="form-select"
+                      style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                      value={q.stage || 2}
+                      onChange={(e) => updateQuestionField(idx, 'stage', Number(e.target.value))}
+                    >
+                      {INTERVIEW_STAGES.map((st) => (
+                        <option key={st.step} value={st.step}>{st.step}. {st.label}</option>
+                      ))}
+                    </select>
+                    <input
+                      className="form-input"
+                      style={{ width: 150, padding: '4px 8px', fontSize: 12 }}
+                      placeholder="Subject"
+                      value={q.subject || ''}
+                      onChange={(e) => updateQuestionField(idx, 'subject', e.target.value)}
+                    />
+                    <select
+                      className="form-select"
+                      style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                      value={q.difficulty || difficultyLevel}
+                      onChange={(e) => updateQuestionField(idx, 'difficulty', e.target.value)}
+                    >
+                      <option value="foundation">Foundation</option>
+                      <option value="intermediate">Intermediate</option>
+                      <option value="senior_hard">Senior-Hard</option>
+                      <option value="adaptive_ladder">Adaptive</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="secondary-action-btn"
+                      style={{ padding: '4px 8px', fontSize: 11.5 }}
+                      onClick={() => removeQuestion(idx)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" style={{ fontSize: 12 }}>Interview Question Prompt *</label>
+                  <textarea
+                    className="form-textarea"
+                    style={{ minHeight: 58, fontSize: 12.5 }}
+                    placeholder="Enter question to be asked by TalentPulse AI Studio..."
+                    value={q.question || ''}
+                    onChange={(e) => updateQuestionField(idx, 'question', e.target.value)}
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" style={{ fontSize: 12 }}>Model Answer / Expected Baseline (Protected Evaluation Benchmark)</label>
+                  <textarea
+                    className="form-textarea"
+                    style={{ minHeight: 68, fontSize: 12.5 }}
+                    placeholder="Describe the ideal model answer, architecture trade-offs, and metrics expected from a top candidate..."
+                    value={q.model_answer || ''}
+                    onChange={(e) => updateQuestionField(idx, 'model_answer', e.target.value)}
+                  />
+                </div>
+
+                <div className="form-grid" style={{ gap: 10 }}>
+                  <div className="form-field">
+                    <label className="form-label" style={{ fontSize: 11.5 }}>Must-Hit Concepts (comma-separated)</label>
+                    <input
+                      className="form-input"
+                      style={{ fontSize: 12 }}
+                      placeholder="e.g., normalization, 3nf, index, explain"
+                      value={Array.isArray(q.must_hit_concepts) ? q.must_hit_concepts.join(', ') : (q.must_hit_concepts || '')}
+                      onChange={(e) => updateQuestionField(idx, 'must_hit_concepts', e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label" style={{ fontSize: 11.5 }}>Red-Flag Pitfalls (comma-separated)</label>
+                    <input
+                      className="form-input"
+                      style={{ fontSize: 12 }}
+                      placeholder="e.g., ignore indexes, hardcode secret"
+                      value={Array.isArray(q.red_flag_pitfalls) ? q.red_flag_pitfalls.join(', ') : (q.red_flag_pitfalls || '')}
+                      onChange={(e) => updateQuestionField(idx, 'red_flag_pitfalls', e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </form>
+    </ModalShell>
+  )
+}
+
+/**
+ * HR & Institution Drawer/Modal for configuring Role Interview Criteria, Difficulty, Subjects & Model Answers.
+ */
+export function InterviewBlueprintModal({ isOpen, opening, onClose, onSave }) {
+  if (!isOpen || !opening) return null
+  return (
+    <InterviewBlueprintModalContent
+      key={opening.opening_id}
+      opening={opening}
+      onClose={onClose}
+      onSave={onSave}
     />
   )
 }

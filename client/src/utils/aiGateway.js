@@ -281,27 +281,314 @@ export const INTERVIEW_STAGES = [
   { step: 4, key: 'followup', label: 'Adaptive Follow-Up', focus: 'Edge cases, integrity & failure handling' },
 ];
 
-export function buildAdaptiveQuestion({ stage = 1, job = null, lastAnswer = '', history = [] }) {
+export const SUBJECT_CATALOG = [
+  'Database Management (DBMS)',
+  'Data Structures & Algorithms',
+  'System Design & Scaling',
+  'React & Frontend Architecture',
+  'Node.js & REST/Security',
+  'Operating Systems & Linux',
+  'Computer Networks & VLANs',
+  'Python & Machine Learning',
+  'Cloud, Docker & Kubernetes',
+  'Pedagogy & Outcome-Based Education',
+  'Cybersecurity & OWASP',
+  'Hardware & Lab Diagnostics'
+];
+
+const SUBJECT_BASELINE_TEMPLATES = {
+  'database': {
+    question: 'Explain database normalization (1NF-3NF), composite indexing trade-offs, and how you diagnose a slow query plan in production.',
+    model_answer: 'Eliminate repeating groups (1NF), partial key dependencies (2NF), and transitive dependencies (3NF); inspect EXPLAIN/ANALYZE execution plans; add selective B-tree composite indexes while guarding write amplification.',
+    must_hit_concepts: ['normalization', '3nf', 'index', 'explain', 'query'],
+    red_flag_pitfalls: ['never use indexes', 'ignore foreign keys']
+  },
+  'data structures': {
+    question: 'Compare time/space trade-offs of Hash Maps vs. Balanced Trees/Heaps and walk through a real scheduling or caching problem you solved.',
+    model_answer: 'Clarify O(1) amortized lookup in hash tables vs O(log n) sorted range queries in balanced trees or priority extraction in heaps; handle collisions and worst-case latency cleanly.',
+    must_hit_concepts: ['complexity', 'hash', 'tree', 'latency', 'tradeoff'],
+    red_flag_pitfalls: ['always sort everything linearly']
+  },
+  'system design': {
+    question: 'How would you architect a high-throughput multi-tenant API to survive 10x traffic spikes with tenant isolation and sub-150ms p99 latency?',
+    model_answer: 'Use stateless horizontally scaled API workers behind load balancers, tenant-scoped Redis write-through caching, connection pooling, indexed compound tenant keys, and rate limiting.',
+    must_hit_concepts: ['redis', 'tenant', 'rate limit', 'cache', 'index'],
+    red_flag_pitfalls: ['shared cache key across tenants']
+  },
+  'react': {
+    question: 'How do you prevent unnecessary re-renders, stale closures, and state synchronization bugs in complex data-heavy React dashboards?',
+    model_answer: 'Isolate frequently updating state (refs vs. React state), use memo/useMemo deliberately where profiling confirms cost, stabilize effect dependencies, and abort stale fetches.',
+    must_hit_concepts: ['state', 'effect', 'memo', 'render', 'cleanup'],
+    red_flag_pitfalls: ['disable strict mode to hide bugs']
+  },
+  'node': {
+    question: 'In Node.js & Express APIs, how do you prevent event-loop blocking, NoSQL operator injection, IDOR bugs, and unhandled async failures?',
+    model_answer: 'Offload CPU-heavy loops cleanly, enforce JWT + RBAC + object-level tenant RLS checks, strip $ operators/enable sanitizeFilter, and validate upload magic bytes server-side.',
+    must_hit_concepts: ['jwt', 'rbac', 'idor', 'sanitize', 'event loop'],
+    red_flag_pitfalls: ['trust client role field']
+  },
+  'pedagogy': {
+    question: 'Describe how you design Outcome-Based Education (OBE) laboratory rubrics and viva checkpoints so weaker diploma/undergrad cohorts catch up.',
+    model_answer: 'Map course outcomes to measurable practical rubrics, run weekly diagnostic coding/SQL viva checkpoints, track cohort pass deltas quantitatively, and run targeted remedial mentoring.',
+    must_hit_concepts: ['outcome', 'rubric', 'viva', 'laboratory', 'mentoring'],
+    red_flag_pitfalls: ['memorization only without practicals']
+  },
+  'network': {
+    question: 'A 40-workstation lab or office subnet drops external connectivity. Walk through your layer-by-layer network and DHCP/DNS diagnostic sequence.',
+    model_answer: 'Inspect physical switch link LEDs (L1), verify VLAN trunking & MAC tables (L2), check IP/DHCP gateway routing (L3), and validate DNS lookup & firewall rules cleanly.',
+    must_hit_concepts: ['vlan', 'dhcp', 'dns', 'switch', 'gateway'],
+    red_flag_pitfalls: ['wipe operating system immediately']
+  },
+  'cloud': {
+    question: 'How do you implement zero-downtime canary deployments, non-root container hardening, and pod autoscaling across Docker/Kubernetes?',
+    model_answer: 'Use minimal multi-stage non-root images, readiness/liveness probes, PodDisruptionBudgets, HPA resource targets, and automated metric-based rollbacks.',
+    must_hit_concepts: ['non-root', 'readiness', 'canary', 'rollback', 'autoscale'],
+    red_flag_pitfalls: ['run container as root user']
+  },
+  'python': {
+    question: 'How do you structure clean reproducible Python/ML data pipelines while preventing data leakage and handling skewed production inputs?',
+    model_answer: 'Enforce strict train/validation split isolation before scaling/encoding, track precision/recall & F1 under class imbalance, profile vectorized Pandas/NumPy paths, and validate schemas.',
+    must_hit_concepts: ['leakage', 'validation', 'pipeline', 'metric', 'schema'],
+    red_flag_pitfalls: ['fit scaler before train-test split']
+  },
+  'security': {
+    question: 'Explain your defense-in-depth blueprint against IDOR, CSRF/XSS, prompt injection, and disguised malware uploads in enterprise web portals.',
+    model_answer: 'Enforce object-level ownership on every resource, Helmet CSP + strict CORS origins, HTTP-only/signed tokens, binary magic-byte header inspection (%PDF-/PK), and input operator stripping.',
+    must_hit_concepts: ['idor', 'cors', 'magic', 'xss', 'rbac'],
+    red_flag_pitfalls: ['rely purely on file extension string']
+  }
+};
+
+function pickTemplateForSubject(subjectName = '') {
+  const lower = String(subjectName).toLowerCase();
+  const matchedKey = Object.keys(SUBJECT_BASELINE_TEMPLATES).find((key) => lower.includes(key));
+  return matchedKey ? SUBJECT_BASELINE_TEMPLATES[matchedKey] : null;
+}
+
+/**
+ * Generates an editable Stage 1-4 Role Interview Blueprint + Question/Model-Answer Bank
+ * tailored to the organization's criteria, selected subjects, skills, and difficulty level.
+ */
+export function generateBlueprintDraft({
+  title = 'Engineering Candidate',
+  department = 'Engineering',
+  required_skills = [],
+  subjects = [],
+  difficulty_level = 'intermediate',
+  source_mode = 'hybrid',
+  strictness = 'balanced',
+  pass_cutoff_pct = 85,
+  min_integrity_pct = 80,
+} = {}) {
+  const cleanSkills = Array.isArray(required_skills) && required_skills.length > 0
+    ? required_skills.map((s) => String(s).trim()).filter(Boolean)
+    : ['System Architecture', 'Database Design', 'Problem Solving'];
+
+  const resolvedSubjects = Array.isArray(subjects) && subjects.length > 0
+    ? subjects.map((s) => ({
+        name: typeof s === 'string' ? s.trim() : String(s?.name || '').trim(),
+        weight: typeof s === 'object' && Number(s?.weight) > 0 ? Math.round(Number(s.weight)) : 25,
+      })).filter((s) => s.name)
+    : cleanSkills.slice(0, 4).map((sk, idx) => ({
+        name: sk,
+        weight: idx === 0 ? 35 : idx === 1 ? 30 : idx === 2 ? 20 : 15,
+      }));
+
+  const primarySubject = resolvedSubjects[0]?.name || cleanSkills[0] || 'Core Engineering';
+  const secondarySubject = resolvedSubjects[1]?.name || cleanSkills[1] || primarySubject;
+  const tplPrimary = pickTemplateForSubject(primarySubject) || pickTemplateForSubject(cleanSkills[0]);
+  const tplSecondary = pickTemplateForSubject(secondarySubject);
+
+  const diffHint =
+    difficulty_level === 'foundation'
+      ? 'Focus clearly on fundamentals, step-by-step reasoning, and practical clarity.'
+      : difficulty_level === 'senior_hard'
+        ? 'Expect production failure trade-offs, quantitative concurrency SLAs, and security invariants.'
+        : difficulty_level === 'adaptive_ladder'
+          ? 'Start with core concepts and escalate dynamically into production edge-cases.'
+          : 'Balance solid practical implementation details with measurable engineering outcomes.';
+
+  const bank = [
+    {
+      question_id: `Q-${Date.now().toString().slice(-4)}-1`,
+      stage: 1,
+      subject: resolvedSubjects[0]?.name || 'Role Readiness',
+      difficulty: difficulty_level === 'senior_hard' ? 'intermediate' : 'foundation',
+      question: `Stage 1 (Intro & Role Fit): Briefly walk us through your strongest project for ${title} (${department}) and explain how your background matches ${cleanSkills.slice(0, 3).join(', ')}.`,
+      model_answer: `Candidate clearly outlines a real project relevant to ${title}, personal architectural/teaching responsibilities, use of ${cleanSkills.slice(0, 3).join(', ')}, and concrete verified outcomes. ${diffHint}`,
+      must_hit_concepts: [...cleanSkills.slice(0, 3).map((s) => s.toLowerCase()), 'outcome', 'responsibility'],
+      red_flag_pitfalls: ['vague team credit without personal role'],
+      weight: 20,
+    },
+    {
+      question_id: `Q-${Date.now().toString().slice(-4)}-2`,
+      stage: 2,
+      subject: primarySubject,
+      difficulty: difficulty_level,
+      question: tplPrimary
+        ? `[${primarySubject} · ${difficulty_level.replace('_', ' ')}] ${tplPrimary.question}`
+        : `Stage 2 (Technical Depth · ${primarySubject}): Walk through how you design, optimize, and troubleshoot ${primarySubject} for ${title}.`,
+      model_answer: tplPrimary
+        ? `${tplPrimary.model_answer} ${diffHint}`
+        : `Demonstrates deep mastery of ${primarySubject}, bottleneck diagnostics, data integrity/security safeguards, and quantifiable throughput improvements.`,
+      must_hit_concepts: tplPrimary
+        ? tplPrimary.must_hit_concepts
+        : [...cleanSkills.slice(0, 2).map((s) => s.toLowerCase()), 'bottleneck', 'validation', 'latency'],
+      red_flag_pitfalls: tplPrimary ? tplPrimary.red_flag_pitfalls : ['no failure handling'],
+      weight: 35,
+    },
+    {
+      question_id: `Q-${Date.now().toString().slice(-4)}-3`,
+      stage: 3,
+      subject: secondarySubject,
+      difficulty: difficulty_level,
+      question: `Stage 3 (STAR Behavioral · ${secondarySubject}): Tell us about a demanding bug, deadline, or stakeholder challenge involving ${secondarySubject}. Structure your Situation, Task, Action, and measurable Result.`,
+      model_answer: `Structured STAR narrative naming initial Situation/context, specific Task constraint, hands-on engineering or pedagogical Actions executed personally, and measurable Result (latency drop, pass-rate boost, zero-downtime rollout).`,
+      must_hit_concepts: ['situation', 'action', 'metric', secondarySubject.split(/\s+/)[0].toLowerCase()],
+      red_flag_pitfalls: ['no measurable outcome', 'blamed others entirely'],
+      weight: 25,
+    },
+    {
+      question_id: `Q-${Date.now().toString().slice(-4)}-4`,
+      stage: 4,
+      subject: resolvedSubjects[2]?.name || secondarySubject,
+      difficulty: difficulty_level === 'foundation' ? 'intermediate' : 'senior_hard',
+      question: tplSecondary
+        ? `Stage 4 (Adaptive Deep-Dive · ${secondarySubject}): ${tplSecondary.question}`
+        : `Stage 4 (Adaptive Edge Case): Under 10x concurrent load or an adversarial security/cheating event in ${primarySubject}, how do you contain risk without data corruption?`,
+      model_answer: tplSecondary
+        ? tplSecondary.model_answer
+        : `Articulates explicit defense-in-depth invariants: atomic idempotency, rate limits/circuit breakers, structured observability, and graceful degradation.`,
+      must_hit_concepts: tplSecondary
+        ? tplSecondary.must_hit_concepts
+        : ['concurrency', 'idempotent', 'security', 'recovery'],
+      red_flag_pitfalls: tplSecondary ? tplSecondary.red_flag_pitfalls : ['disable checks under load'],
+      weight: 20,
+    },
+  ];
+
+  return {
+    difficulty_level,
+    source_mode,
+    strictness,
+    pass_cutoff_pct: Number(pass_cutoff_pct) || 85,
+    min_integrity_pct: Number(min_integrity_pct) || 80,
+    subjects: resolvedSubjects,
+    question_bank: bank,
+  };
+}
+
+/**
+ * Selects the best adaptive question metadata (ID, prompt, subject, difficulty) respecting
+ * HR/Institution role blueprints, source mode, and any missed baseline concepts for Stage 4 follow-up.
+ */
+export function selectAdaptiveQuestionMeta({
+  stage = 1,
+  job = null,
+  lastAnswer = '',
+  history = [],
+  missedConcepts = [],
+} = {}) {
   const title = job?.title || 'this engineering role';
-  const skills = Array.isArray(job?.required_skills) && job.required_skills.length > 0
-    ? job.required_skills.slice(0, 3).join(', ')
-    : 'React, Node.js, and Databases';
+  const blueprint = job?.interview_blueprint || {};
+  const sourceMode = blueprint.source_mode || 'hybrid';
+  const difficulty = blueprint.difficulty_level || 'intermediate';
+  const subjects = Array.isArray(blueprint.subjects) ? blueprint.subjects : [];
+  const bank = Array.isArray(blueprint.question_bank) ? blueprint.question_bank : [];
+  const askedSet = new Set(
+    (Array.isArray(history) ? history : []).map(normalizeAskedPrompt).filter(Boolean)
+  );
+
+  // Stage 4 Adaptive Baseline Probe if candidate missed explicit model-answer concepts earlier
+  if (stage === 4 && Array.isArray(missedConcepts) && missedConcepts.length > 0 && sourceMode !== 'custom_bank') {
+    const cleanMissed = missedConcepts.slice(0, 3).join(', ');
+    return {
+      question_id: '',
+      stage: 4,
+      subject: subjects[0]?.name || 'Adaptive Probe',
+      difficulty,
+      question: `Stage 4 (Adaptive Concept Probe): In your earlier answers for ${title}, we noticed key baseline areas (${cleanMissed}) weren't covered in detail. How would you integrate or handle those in production?`,
+    };
+  }
+
+  // Prefer HR/Institution custom/seeded Question Bank item matching current stage when enabled
+  if (sourceMode !== 'auto' && bank.length > 0) {
+    const stageCandidate = bank.find(
+      (q) => Number(q.stage) === Number(stage) && !askedSet.has(normalizeAskedPrompt(q.question))
+    );
+    const anyUnasked = stageCandidate || bank.find((q) => !askedSet.has(normalizeAskedPrompt(q.question)));
+    if (anyUnasked) {
+      return {
+        question_id: anyUnasked.question_id || '',
+        stage: anyUnasked.stage || stage,
+        subject: anyUnasked.subject || subjects[0]?.name || 'Role Criteria',
+        difficulty: anyUnasked.difficulty || difficulty,
+        question: anyUnasked.question,
+      };
+    }
+  }
+
+  const subjectHint = subjects.length > 0
+    ? subjects.map((s) => s.name).slice(0, 3).join(', ')
+    : (Array.isArray(job?.required_skills) && job.required_skills.length > 0
+        ? job.required_skills.slice(0, 3).join(', ')
+        : 'React, Node.js, and Databases');
+
+  const diffTag = difficulty === 'senior_hard'
+    ? ' at senior production scale'
+    : difficulty === 'foundation'
+      ? ' starting from fundamentals'
+      : '';
 
   if (stage === 1) {
-    return `Welcome to TalentPulse AI HR! Let's start with Stage 1 (Intro & Fit): Briefly introduce your strongest hands-on project and explain why you're a strong fit for ${title} requiring ${skills}.`;
+    return {
+      question_id: '',
+      stage: 1,
+      subject: subjects[0]?.name || 'Intro & Fit',
+      difficulty,
+      question: `Welcome to TalentPulse AI HR! Stage 1 (Intro & Fit): Briefly introduce your strongest hands-on project and explain why you're a strong fit for ${title} focusing on ${subjectHint}${diffTag}.`,
+    };
   }
   if (stage === 2) {
-    return `Stage 2 (Technical Depth): Looking at ${skills} for ${title}, walk me through how you would diagnose and fix a production performance bottleneck or schema scaling issue end-to-end.`;
+    return {
+      question_id: '',
+      stage: 2,
+      subject: subjects[0]?.name || 'Technical Depth',
+      difficulty,
+      question: `Stage 2 (Technical Depth · ${difficulty.replace('_', ' ')}): Focusing on ${subjectHint} for ${title}, walk me through how you diagnose and resolve a critical performance bottleneck or architecture defect end-to-end.`,
+    };
   }
   if (stage === 3) {
-    return getNextInterviewQuestion(history, title);
+    return {
+      question_id: '',
+      stage: 3,
+      subject: subjects[1]?.name || 'STAR Behavioral',
+      difficulty,
+      question: getNextInterviewQuestion(history, title),
+    };
   }
-  // Stage 4: Adaptive probe referencing candidate's prior response
+
   const techMentioned = TECHNICAL_VOCAB.find((term) => String(lastAnswer).toLowerCase().includes(term));
   if (techMentioned) {
-    return `Stage 4 (Adaptive Follow-Up): Earlier you mentioned "${techMentioned}". What happens under 10x concurrent load or partial network failure, and how would you monitor and recover without data loss?`;
+    return {
+      question_id: '',
+      stage: 4,
+      subject: 'Adaptive Follow-Up',
+      difficulty,
+      question: `Stage 4 (Adaptive Follow-Up): Earlier you mentioned "${techMentioned}". What happens under 10x concurrent load or partial network failure${diffTag}, and how would you recover without data loss?`,
+    };
   }
-  return 'Stage 4 (Adaptive Follow-Up): Looking back at your previous answers, what single technical tradeoff or edge case would you redesign first for production scale and security?';
+  return {
+    question_id: '',
+    stage: 4,
+    subject: 'Adaptive Follow-Up',
+    difficulty,
+    question: 'Stage 4 (Adaptive Follow-Up): Looking back at your previous answers, what single technical tradeoff or edge case would you redesign first for production scale and security?',
+  };
+}
+
+export function buildAdaptiveQuestion(params = {}) {
+  return selectAdaptiveQuestionMeta(params).question;
 }
 export function getNextInterviewQuestion(history = [], roleTitle = '') {
   const askedSet = new Set(
@@ -335,7 +622,9 @@ function buildLocalEvaluation({
   proctoringFlags = {},
   wpm,
   fillerCount,
-  roleTitle = ''
+  roleTitle = '',
+  blueprint = null,
+  baselineQuestion = null
 }) {
   const cleanAnswer =
     typeof answerText === 'string'
@@ -404,7 +693,89 @@ function buildLocalEvaluation({
   const repetitionPenalty = spamRepetitionDetected ? 36 : 0;
   const injectionPenalty = promptInjectionDetected ? 48 : 0;
 
-  const technicalScore = clamp(
+const CONCEPT_SYNONYMS = {
+  normalization: ['normalize', 'normalized', 'normalizing', '1nf', '2nf', '3nf', 'bcnf'],
+  index: ['indexes', 'indexed', 'indexing', 'b-tree', 'btree', 'composite index'],
+  query: ['queries', 'queried', 'querying', 'sql'],
+  cache: ['caching', 'cached', 'caches', 'redis'],
+  latency: ['latencies', 'p99', 'response time'],
+  outcome: ['outcomes', 'outcome-based', 'obe'],
+  mentoring: ['mentor', 'mentored', 'mentorship'],
+  rubric: ['rubrics'],
+  laboratory: ['lab', 'labs', 'laboratories'],
+  process: ['processes', 'processing'],
+  container: ['containers', 'containerized', 'docker'],
+  validation: ['validate', 'validated', 'validating'],
+  isolation: ['isolate', 'isolated', 'isolating'],
+  rollback: ['rollbacks', 'rolled back']
+};
+
+function matchesConceptTerm(answerLower, rawTerm) {
+  const clean = String(rawTerm || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (new RegExp(`(?:^|[^a-z0-9])${escapeTermRegex(clean)}(?:$|[^a-z0-9])`, 'i').test(answerLower)) {
+    return true;
+  }
+  const syns = CONCEPT_SYNONYMS[clean];
+  if (syns && syns.some((s) => new RegExp(`(?:^|[^a-z0-9])${escapeTermRegex(s)}(?:$|[^a-z0-9])`, 'i').test(answerLower))) {
+    return true;
+  }
+  if (/^[a-z]{5,}$/.test(clean)) {
+    const stem = clean.replace(/(?:ization|ation|tion|ment|ness|ing|ies|ied|ed|es|er|s|y|al)$/, '');
+    if (stem.length >= 4) {
+      return new RegExp(`(?:^|[^a-z0-9])${escapeTermRegex(stem)}[a-z]{0,6}(?:$|[^a-z0-9])`, 'i').test(answerLower);
+    }
+  }
+  return false;
+}
+
+  // Optional local baseline comparison (used for offline resilience, HR sandbox preview & QA benchmarks)
+  let matchedConcepts = [];
+  let missedConcepts = [];
+  let baselineCoveragePct = null;
+  let pitfallPenalty = 0;
+
+  if (baselineQuestion && typeof baselineQuestion === 'object') {
+    const mustHit = Array.isArray(baselineQuestion.must_hit_concepts) ? baselineQuestion.must_hit_concepts : [];
+    const pitfalls = Array.isArray(baselineQuestion.red_flag_pitfalls) ? baselineQuestion.red_flag_pitfalls : [];
+    for (const concept of mustHit) {
+      const clean = String(concept || '').trim().toLowerCase();
+      if (!clean) continue;
+      const tokens = clean.replace(/[^a-z0-9/+\s-]/g, ' ').split(/\s+/).filter((t) => t.length >= 3);
+      const hit =
+        matchesConceptTerm(answerLower, clean) ||
+        (tokens.length >= 2 &&
+          tokens.filter((t) => matchesConceptTerm(answerLower, t)).length / tokens.length >= 0.65);
+      if (hit) matchedConcepts.push(concept);
+      else missedConcepts.push(concept);
+    }
+
+    const conceptCov = mustHit.length > 0 ? (matchedConcepts.length / mustHit.length) * 100 : 55;
+    const modelTokens = Array.from(
+      new Set(
+        String(baselineQuestion.model_answer || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9/+\s-]/g, ' ')
+          .split(/\s+/)
+          .filter((t) => t.length >= 5 && !STOPWORDS.has(t))
+      )
+    ).slice(0, 20);
+    let modelOverlap = conceptCov;
+    if (modelTokens.length > 0) {
+      const hits = modelTokens.filter((tok) => matchesConceptTerm(answerLower, tok)).length;
+      const denom = Math.max(2, Math.min(6, Math.ceil(modelTokens.length * 0.35)));
+      modelOverlap = Math.min(100, Math.round((hits / denom) * 100));
+    }
+
+    const pitfallHits = pitfalls.filter((pf) => answerLower.includes(String(pf).toLowerCase()));
+    pitfallPenalty = Math.min(36, pitfallHits.length * 16);
+    const strictness = blueprint?.strictness || 'balanced';
+    const strictShift = strictness === 'strict' ? -4 : strictness === 'lenient' ? 3 : 0;
+    const blendedRaw = Math.max(conceptCov * 0.72 + modelOverlap * 0.28, conceptCov * 0.85);
+    baselineCoveragePct = clamp(Math.round(blendedRaw - pitfallPenalty + strictShift));
+  }
+
+  let technicalScore = clamp(
     roundOne(
       30 +
         Math.min(34, techHits.length * 6.5) +
@@ -441,7 +812,7 @@ function buildLocalEvaluation({
 
   const starCoverageCount = [hasSituation, hasTask, hasAction, hasResult].filter(Boolean).length;
 
-  const problemSolvingScore = clamp(
+  let problemSolvingScore = clamp(
     roundOne(
       30 +
         starCoverageCount * 9 +
@@ -451,6 +822,16 @@ function buildLocalEvaluation({
         (promptInjectionDetected ? 35 : 0)
     )
   );
+
+  if (baselineCoveragePct !== null && !promptInjectionDetected && !spamRepetitionDetected) {
+    const diffAdj = blueprint?.difficulty_level === 'senior_hard' ? -2 : blueprint?.difficulty_level === 'foundation' ? 2 : 0;
+    technicalScore = clamp(
+      roundOne(technicalScore * 0.45 + baselineCoveragePct * 0.55 - pitfallPenalty + diffAdj)
+    );
+    problemSolvingScore = clamp(
+      roundOne(problemSolvingScore * 0.65 + baselineCoveragePct * 0.35 + diffAdj * 0.5)
+    );
+  }
 
   const tabSwitches = Number(proctoringFlags?.tab_switches || 0);
   const gazeDeviations = Number(proctoringFlags?.gaze_deviations || 0);
@@ -521,6 +902,11 @@ function buildLocalEvaluation({
     feedbackParts.push(`Proctoring noted ${totalFlags} integrity alert(s), reducing composite confidence.`);
   }
 
+  const adaptiveFollowUp =
+    missedConcepts.length > 0
+      ? `Adaptive Follow-Up: We noticed you didn't detail ${missedConcepts.slice(0, 3).join(', ')}. How do those fit into your solution?`
+      : null;
+
   return {
     source: 'talentpulse-core',
     technicalScore,
@@ -530,7 +916,14 @@ function buildLocalEvaluation({
     starBreakdown,
     redFlags,
     verdict,
-    feedback: feedbackParts.join(' '),
+    feedback: baselineCoveragePct !== null
+      ? `Baseline Coverage: ${baselineCoveragePct}% (${matchedConcepts.length}/${matchedConcepts.length + missedConcepts.length} must-hit concepts). ${feedbackParts.join(' ')}`
+      : feedbackParts.join(' '),
+    baselineQuestionId: baselineQuestion?.question_id || '',
+    baselineCoveragePct,
+    matchedConcepts,
+    missedConcepts,
+    adaptiveFollowUp,
     nextQuestion
   };
 }

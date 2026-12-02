@@ -3257,5 +3257,86 @@ body {
   border-color: #1e293b;
 }
 
+/* ========================================================
+   INTERVIEW BLUEPRINT & MODEL-ANSWER BASELINE STUDIO
+   ======================================================== */
+.blueprint-inline-box {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-light);
+  background: rgba(99, 102, 241, 0.04);
+}
+
+[data-theme='dark'] .blueprint-inline-box {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: #1e293b;
+}
+
+.blueprint-subjects-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.blueprint-subject-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+}
+
+.blueprint-q-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+}
+
+[data-theme='dark'] .blueprint-q-card {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
+.blueprint-q-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.blueprint-role-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.07);
+  font-size: 11.5px;
+  color: var(--text-body);
+}
+
+.studio-blueprint-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+
 
 

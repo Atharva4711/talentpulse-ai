@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AiOrbStage } from './AiOrbStage.jsx'
 import { Icons } from './Icons.jsx'
 import {
-  buildAdaptiveQuestion,
   computeMultimodalComposite,
   evaluateInterviewResponse,
   INTERVIEW_STAGES,
+  selectAdaptiveQuestionMeta,
 } from '../utils/aiGateway.js'
+import { api, getAuthToken } from '../services/api.js'
 import {
   analyzeVideoFrame,
   captureViolationSnapshot,
@@ -45,6 +46,7 @@ export function InterviewBotStudio({
   onSaveEvaluation,
   onSaveSession,
   onRefreshData,
+  onOpenBlueprint,
   showToast,
 }) {
   const safeCandidates = useMemo(() => (Array.isArray(candidates) ? candidates : []), [candidates])
@@ -148,13 +150,38 @@ export function InterviewBotStudio({
   }, [flags])
 
   const activeStageMeta = INTERVIEW_STAGES.find((s) => s.step === stage) || INTERVIEW_STAGES[0]
+  const activeBlueprint = selectedJob?.interview_blueprint || {}
 
-  const currentQuestion = useMemo(() => {
-    if (customPrompt) return customPrompt
+  const accumulatedMissed = useMemo(
+    () =>
+      Array.from(
+        new Set(turnEvals.flatMap((t) => (Array.isArray(t.missedConcepts) ? t.missedConcepts : [])))
+      ),
+    [turnEvals]
+  )
+
+  const currentQuestionMeta = useMemo(() => {
+    if (customPrompt) {
+      return {
+        question_id: '',
+        stage,
+        subject: activeStageMeta.label,
+        difficulty: activeBlueprint.difficulty_level || 'intermediate',
+        question: customPrompt,
+      }
+    }
     const lastAnswer = [...turnEvals].reverse()[0]?.answer || ''
     const asked = chatLog.filter((m) => m.speaker === 'ai').map((m) => m.text)
-    return buildAdaptiveQuestion({ stage, job: selectedJob, lastAnswer, history: asked })
-  }, [customPrompt, stage, selectedJob, turnEvals, chatLog])
+    return selectAdaptiveQuestionMeta({
+      stage,
+      job: selectedJob,
+      lastAnswer,
+      history: asked,
+      missedConcepts: accumulatedMissed,
+    })
+  }, [customPrompt, stage, activeStageMeta.label, activeBlueprint.difficulty_level, selectedJob, turnEvals, chatLog, accumulatedMissed])
+
+  const currentQuestion = currentQuestionMeta.question
 
   const aiOrbState = evaluating
     ? 'thinking'
@@ -591,11 +618,17 @@ export function InterviewBotStudio({
       proctoringFlags: flags,
     })
 
+    const passCutoff = Number(activeBlueprint.pass_cutoff_pct) || 85
+    const minIntegrity = Number(activeBlueprint.min_integrity_pct) || 80
     const combinedRedFlags = Array.from(
       new Set([...turnsList.flatMap((t) => t.redFlags || []), ...violations.slice(0, 5).map((v) => v.detail)])
     )
     const lastTurn = turnsList[turnsList.length - 1]
-    const passedCutoff = compositeScore >= 85 && integrityScore >= 80
+    const passedCutoff = compositeScore >= passCutoff && integrityScore >= minIntegrity
+    const baselineTurns = turnsList.filter((t) => t.baselineCoveragePct !== null && t.baselineCoveragePct !== undefined)
+    const baselineCoverageAvg = baselineTurns.length > 0
+      ? Math.round(baselineTurns.reduce((s, t) => s + Number(t.baselineCoveragePct || 0), 0) / baselineTurns.length)
+      : null
     const verdict = passedCutoff
       ? 'Strong Hire — Auto-Shortlisted & Letter Pre-Drafted'
       : compositeScore >= 72
@@ -614,6 +647,7 @@ export function InterviewBotStudio({
       gesture_score: gestureScore,
       confidence_score: confidenceScore,
       gaze_score: gazeScore,
+      ...(baselineCoverageAvg !== null ? { baseline_coverage_avg: baselineCoverageAvg } : {}),
       cutoff_qualified: passedCutoff,
       proctoring_flags: flags,
       red_flags: combinedRedFlags,
@@ -628,6 +662,12 @@ export function InterviewBotStudio({
         wpm: t.wpm,
         filler_count: t.fillerCount,
         feedback: t.feedback,
+        ...(t.baselineQuestionId ? { baseline_question_id: t.baselineQuestionId } : {}),
+        ...(t.baselineCoveragePct !== null && t.baselineCoveragePct !== undefined
+          ? { baseline_coverage_pct: t.baselineCoveragePct }
+          : {}),
+        ...(Array.isArray(t.matchedConcepts) ? { matched_concepts: t.matchedConcepts } : {}),
+        ...(Array.isArray(t.missedConcepts) ? { missed_concepts: t.missedConcepts } : {}),
       })),
       star_breakdown: lastTurn.starBreakdown,
       acoustic_metrics: {
@@ -716,15 +756,45 @@ export function InterviewBotStudio({
 
     setEvaluating(true)
     try {
-      const ev = await evaluateInterviewResponse({
-        question: currentQuestion,
-        answerText: combined,
-        durationSec: dur,
-        wpm,
-        fillerCount: fillers,
-        proctoringFlags: flags,
-        roleTitle: selectedJob?.title || '',
-      })
+      const bank = Array.isArray(activeBlueprint.question_bank) ? activeBlueprint.question_bank : []
+      const matchedBaseline =
+        bank.find((q) => q.question_id && q.question_id === currentQuestionMeta.question_id) ||
+        bank.find((q) => String(q.question || '').trim().toLowerCase() === currentQuestion.trim().toLowerCase()) ||
+        null
+
+      let ev = null
+      if (getAuthToken() && selectedJob?.opening_id) {
+        try {
+          ev = await api.scoreInterviewTurn({
+            candidate_id: selectedCandidate?.candidate_id || '',
+            opening_id: selectedJob.opening_id,
+            stage,
+            question_id: currentQuestionMeta.question_id || '',
+            question: currentQuestion,
+            answerText: combined,
+            durationSec: dur,
+            wpm,
+            fillerCount: fillers,
+            proctoringFlags: flags,
+          })
+        } catch {
+          ev = null
+        }
+      }
+
+      if (!ev) {
+        ev = await evaluateInterviewResponse({
+          question: currentQuestion,
+          answerText: combined,
+          durationSec: dur,
+          wpm,
+          fillerCount: fillers,
+          proctoringFlags: flags,
+          roleTitle: selectedJob?.title || '',
+          blueprint: activeBlueprint,
+          baselineQuestion: matchedBaseline,
+        })
+      }
 
       const nextTurn = {
         stage: activeStageMeta.label,
@@ -738,20 +808,30 @@ export function InterviewBotStudio({
         redFlags: ev.redFlags || [],
         verdict: ev.verdict,
         feedback: ev.feedback,
+        baselineQuestionId: ev.baselineQuestionId || currentQuestionMeta.question_id || '',
+        baselineCoveragePct: ev.baselineCoveragePct ?? null,
+        matchedConcepts: ev.matchedConcepts || [],
+        missedConcepts: ev.missedConcepts || [],
         wpm,
         fillerCount: fillers,
       }
 
       const nextStage = Math.min(4, stage + 1)
-      const nextQ =
+      const nextMissed = Array.from(new Set([...accumulatedMissed, ...(ev.missedConcepts || [])]))
+      const nextQMeta =
         stage < 4
-          ? buildAdaptiveQuestion({
+          ? selectAdaptiveQuestionMeta({
               stage: nextStage,
               job: selectedJob,
               lastAnswer: combined,
               history: [...chatLog.map((c) => c.text), currentQuestion],
+              missedConcepts: nextMissed,
             })
-          : ''
+          : null
+      const nextQ =
+        nextStage === 4 && ev.adaptiveFollowUp && (activeBlueprint.source_mode || 'hybrid') !== 'custom_bank'
+          ? ev.adaptiveFollowUp
+          : (nextQMeta?.question || '')
 
       const updatedTurns = [...turnEvals, nextTurn]
       const baseLog =
@@ -901,6 +981,18 @@ export function InterviewBotStudio({
                   </select>
                 )}
 
+                {onOpenBlueprint && selectedJob && (
+                  <button
+                    type="button"
+                    className="studio-dock-btn"
+                    style={{ padding: '10px 16px', fontSize: 12.5 }}
+                    onClick={() => onOpenBlueprint(selectedJob)}
+                  >
+                    <Icons.Settings size={14} />
+                    <span>Criteria & Model Answers</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   className="studio-dock-btn primary"
@@ -911,6 +1003,24 @@ export function InterviewBotStudio({
                   <span>Launch AI Interview Room</span>
                 </button>
               </div>
+
+              {selectedJob && (
+                <div className="studio-blueprint-strip">
+                  <span>Difficulty: <strong>{(activeBlueprint.difficulty_level || 'intermediate').replace('_', ' ')}</strong></span>
+                  <span>·</span>
+                  <span>Mode: <strong>{(activeBlueprint.source_mode || 'hybrid').replace('_', ' ')}</strong></span>
+                  <span>·</span>
+                  <span>Pass Cutoff: <strong>{activeBlueprint.pass_cutoff_pct ?? 85}%</strong></span>
+                  <span>·</span>
+                  <span>Baseline Questions: <strong>{(activeBlueprint.question_bank || []).length}</strong></span>
+                  {Array.isArray(activeBlueprint.subjects) && activeBlueprint.subjects.length > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>Subjects: <strong>{activeBlueprint.subjects.map((s) => s.name).slice(0, 3).join(', ')}</strong></span>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

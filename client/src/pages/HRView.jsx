@@ -92,6 +92,7 @@ export function HRView({
   setTenantFilter,
   onOpenPostJob,
   onToggleOpeningStatus,
+  onOpenBlueprint,
   onOpenDossier,
   onQuickStatusChange,
   onSaveApplication,
@@ -463,22 +464,40 @@ export function HRView({
                     </div>
                   </div>
 
-                  <div className="card-header-row" style={{ marginBottom: 0, paddingTop: 4 }}>
-                    <span className="form-hint">Switch Status:</span>
-                    <div className="status-actions-row">
-                      {OPENING_STATUS_OPTIONS.map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          className={`status-action-pill ${st} ${job.status === st ? 'active' : ''}`}
-                          disabled={busyId === job.opening_id || job.status === st}
-                          onClick={() => handleOpeningStatusChange(job.opening_id, st)}
-                        >
-                          {job.status === st && <Icons.Check size={12} />}
-                          <span>{st}</span>
-                        </button>
-                      ))}
+                  <div className="blueprint-role-pill-row">
+                    <span>Difficulty: <strong>{(job.interview_blueprint?.difficulty_level || 'intermediate').replace('_', ' ')}</strong></span>
+                    <span>Mode: <strong>{(job.interview_blueprint?.source_mode || 'hybrid').replace('_', ' ')}</strong></span>
+                    <span>Cutoff: <strong>{job.interview_blueprint?.pass_cutoff_pct ?? 85}%</strong></span>
+                    <span>Baselines: <strong>{job.interview_blueprint?.question_bank?.length || 0} Qs</strong></span>
+                  </div>
+
+                  <div className="card-header-row" style={{ marginBottom: 0, paddingTop: 4, flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="form-hint">Switch Status:</span>
+                      <div className="status-actions-row">
+                        {OPENING_STATUS_OPTIONS.map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            className={`status-action-pill ${st} ${job.status === st ? 'active' : ''}`}
+                            disabled={busyId === job.opening_id || job.status === st}
+                            onClick={() => handleOpeningStatusChange(job.opening_id, st)}
+                          >
+                            {job.status === st && <Icons.Check size={12} />}
+                            <span>{st}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className="secondary-action-btn"
+                      style={{ padding: '6px 12px', fontSize: 12 }}
+                      onClick={() => onOpenBlueprint?.(job)}
+                    >
+                      <Icons.Sparkles size={13} />
+                      <span>Blueprint & Questions</span>
+                    </button>
                   </div>
                 </div>
               )
@@ -670,6 +689,7 @@ export function HRView({
         onSaveEvaluation={onSaveEvaluation}
         onSaveSession={onSaveSession}
         onRefreshData={onRefreshData}
+        onOpenBlueprint={onOpenBlueprint}
         showToast={showToast}
       />
     )

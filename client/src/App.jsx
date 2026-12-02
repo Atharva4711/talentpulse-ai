@@ -4,6 +4,7 @@ import {
   ApplyJobModal,
   AuthModal,
   CandidateDossierModal,
+  InterviewBlueprintModal,
   PostJobModal,
 } from './components/Modals.jsx'
 import { CandidateView } from './pages/CandidateView.jsx'
@@ -95,6 +96,7 @@ export default function App() {
 
   // Modals & Toast State
   const [postJobOpen, setPostJobOpen] = useState(false)
+  const [blueprintOpening, setBlueprintOpening] = useState(null)
   const [applyJobTarget, setApplyJobTarget] = useState(null)
   const [dossierCandidateId, setDossierCandidateId] = useState('')
   const [authModalOpen, setAuthModalOpen] = useState(false)
@@ -208,6 +210,25 @@ export default function App() {
         return
       }
       showToast(err.message || 'Failed to update job status', 'error')
+    }
+  }
+
+  const handleSaveBlueprint = async (openingId, blueprint) => {
+    try {
+      const updated = await api.updateOpeningBlueprint(openingId, blueprint)
+      setOpenings((prev) => prev.map((o) => (o.opening_id === openingId ? updated : o)))
+      showToast(`Saved interview blueprint & baselines for ${updated.title}`)
+      return updated
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        setOpenings((prev) =>
+          prev.map((o) => (o.opening_id === openingId ? { ...o, interview_blueprint: blueprint } : o))
+        )
+        showToast(`Updated blueprint locally in demo mode`, 'warning')
+        return { opening_id: openingId, interview_blueprint: blueprint }
+      }
+      showToast(err.message || 'Failed to save interview blueprint', 'error')
+      throw err
     }
   }
 
@@ -737,6 +758,7 @@ export default function App() {
               setTenantFilter={setTenantFilter}
               onOpenPostJob={() => setPostJobOpen(true)}
               onToggleOpeningStatus={handleToggleOpeningStatus}
+              onOpenBlueprint={(job) => setBlueprintOpening(job)}
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onQuickStatusChange={handleQuickStatusChange}
               onSaveApplication={handleSaveApplication}
@@ -797,6 +819,7 @@ export default function App() {
               onCreateOpening={handleCreateOpening}
               onToggleOpeningStatus={handleToggleOpeningStatus}
               onOpenPostJob={() => setPostJobOpen(true)}
+              onOpenBlueprint={(job) => setBlueprintOpening(job)}
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onQuickStatusChange={handleQuickStatusChange}
               showToast={showToast}
@@ -853,6 +876,13 @@ export default function App() {
         currentUser={currentUser}
         onLoginSuccess={handleLoginSuccess}
         onLogout={handleLogout}
+      />
+
+      <InterviewBlueprintModal
+        isOpen={Boolean(blueprintOpening)}
+        opening={blueprintOpening}
+        onClose={() => setBlueprintOpening(null)}
+        onSave={handleSaveBlueprint}
       />
     </div>
   )

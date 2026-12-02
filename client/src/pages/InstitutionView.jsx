@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { BarChart } from '../components/Charts.jsx'
 import { Icons } from '../components/Icons.jsx'
 import { ReportsCenterPanel } from '../components/Modules.jsx'
+import { generateBlueprintDraft } from '../utils/aiGateway.js'
 import {
   buildJobLookup,
   buildLookupByCandidate,
@@ -54,6 +55,7 @@ export function InstitutionView({
   onCreateOpening,
   onToggleOpeningStatus,
   onOpenPostJob,
+  onOpenBlueprint,
   onOpenDossier,
   onQuickStatusChange,
   showToast,
@@ -79,6 +81,9 @@ export function InstitutionView({
   const [initialStatus, setInitialStatus] = useState('active')
   const [skillsText, setSkillsText] = useState('')
   const [description, setDescription] = useState('')
+  const [difficultyLevel, setDifficultyLevel] = useState('intermediate')
+  const [subjectsText, setSubjectsText] = useState('')
+  const [passCutoffPct, setPassCutoffPct] = useState('80')
   const [formError, setFormError] = useState('')
   const [submittingJob, setSubmittingJob] = useState(false)
 
@@ -246,6 +251,23 @@ export function InstitutionView({
       return
     }
 
+    const chosenSubjects = subjectsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((name) => ({ name, weight: 25 }))
+    const blueprint = generateBlueprintDraft({
+      title: title.trim(),
+      department: department.trim(),
+      required_skills: parsedSkills,
+      subjects: chosenSubjects,
+      difficulty_level: difficultyLevel,
+      source_mode: 'hybrid',
+      strictness: 'balanced',
+      pass_cutoff_pct: Number(passCutoffPct) || 80,
+      min_integrity_pct: 80,
+    })
+
     const payload = {
       opening_id: `JOB-POLY-${String(Date.now()).slice(-4)}`,
       tenant_id: TENANT_ID,
@@ -257,6 +279,7 @@ export function InstitutionView({
       vacancies: Math.max(1, Number(vacancies) || 1),
       salary_range: salaryRange.trim() || 'Pay Matrix Level 10 / Institutional Scale',
       status: initialStatus,
+      interview_blueprint: blueprint,
     }
 
     try {
@@ -414,6 +437,41 @@ export function InstitutionView({
               />
             </div>
 
+            <div className="form-field">
+              <label className="form-label" htmlFor="inst-job-diff">Interview Difficulty Level</label>
+              <select id="inst-job-diff" className="form-select" value={difficultyLevel} onChange={(e) => setDifficultyLevel(e.target.value)}>
+                <option value="foundation">Foundation (Junior / Entry)</option>
+                <option value="intermediate">Intermediate (Standard Faculty / Tech)</option>
+                <option value="senior_hard">Senior-Hard (Architecture & Rigor)</option>
+                <option value="adaptive_ladder">Adaptive Ladder (Dynamic)</option>
+              </select>
+            </div>
+
+            <div className="form-field">
+              <label className="form-label" htmlFor="inst-job-cut">Auto-Shortlist Cutoff %</label>
+              <input
+                id="inst-job-cut"
+                className="form-input"
+                type="number"
+                min="40"
+                max="98"
+                value={passCutoffPct}
+                onChange={(e) => setPassCutoffPct(e.target.value)}
+              />
+            </div>
+
+            <div className="form-field form-field--full">
+              <label className="form-label" htmlFor="inst-job-sub">Subjects & Evaluation Topics (Auto-Generates Model Answers)</label>
+              <input
+                id="inst-job-sub"
+                className="form-input"
+                type="text"
+                placeholder="e.g., Database Management (DBMS), Data Structures, Pedagogy & OBE"
+                value={subjectsText}
+                onChange={(e) => setSubjectsText(e.target.value)}
+              />
+            </div>
+
             <div className="form-field form-field--full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
               <button
                 type="button"
@@ -549,19 +607,30 @@ export function InstitutionView({
                           </span>
                         </td>
                         <td>
-                          <div className="status-actions-row">
-                            {OPENING_STATUS_OPTIONS.map((st) => (
-                              <button
-                                key={st}
-                                type="button"
-                                className={`status-action-pill ${st} ${job.status === st ? 'active' : ''}`}
-                                disabled={busyId === job.opening_id || job.status === st}
-                                onClick={() => handleToggleOpening(job.opening_id, st)}
-                              >
-                                {job.status === st && <Icons.Check size={12} />}
-                                <span>{st}</span>
-                              </button>
-                            ))}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div className="status-actions-row">
+                              {OPENING_STATUS_OPTIONS.map((st) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  className={`status-action-pill ${st} ${job.status === st ? 'active' : ''}`}
+                                  disabled={busyId === job.opening_id || job.status === st}
+                                  onClick={() => handleToggleOpening(job.opening_id, st)}
+                                >
+                                  {job.status === st && <Icons.Check size={12} />}
+                                  <span>{st}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              className="secondary-action-btn"
+                              style={{ padding: '4px 10px', fontSize: 11.5, alignSelf: 'flex-start' }}
+                              onClick={() => onOpenBlueprint?.(job)}
+                            >
+                              <Icons.Sparkles size={12} />
+                              <span>Criteria & Baselines ({job.interview_blueprint?.question_bank?.length || 0} Qs)</span>
+                            </button>
                           </div>
                         </td>
                       </tr>
