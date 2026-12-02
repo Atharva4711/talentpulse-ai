@@ -131,7 +131,66 @@ const cleanAndSeed = async () => {
         min_experience_years: 2,
         vacancies: 2,
         salary_range: '₹56,100 - ₹1,77,500 (Level 10)',
-        status: 'active'
+        status: 'active',
+        interview_blueprint: {
+          difficulty_level: 'intermediate',
+          source_mode: 'hybrid',
+          strictness: 'balanced',
+          pass_cutoff_pct: 80,
+          min_integrity_pct: 80,
+          subjects: [
+            { name: 'Database Management', weight: 35 },
+            { name: 'Data Structures', weight: 30 },
+            { name: 'Pedagogy & Mentorship', weight: 20 },
+            { name: 'Linux & Python', weight: 15 }
+          ],
+          question_bank: [
+            {
+              question_id: 'BP-POLY1-Q1',
+              stage: 1,
+              subject: 'Pedagogy & Mentorship',
+              difficulty: 'foundation',
+              question: 'Explain your teaching philosophy and how you bridge practical laboratory experiments with Outcome-Based Education (OBE) for diploma IT students.',
+              model_answer: 'Strong candidates describe mapping syllabus outcomes to hands-on lab rubrics, weekly viva assessments, scaffolded debugging clinics, and measurable improvements in student pass rates.',
+              must_hit_concepts: ['outcome-based', 'rubric', 'laboratory', 'viva', 'mentoring'],
+              red_flag_pitfalls: ['rote memorization only', 'no practical lab'],
+              weight: 20
+            },
+            {
+              question_id: 'BP-POLY1-Q2',
+              stage: 2,
+              subject: 'Database Management',
+              difficulty: 'intermediate',
+              question: 'How would you teach Database Normalization (1NF to 3NF) and B-Tree indexing while fixing a slow student attendance query in PostgreSQL/SQL?',
+              model_answer: 'Explain eliminating repeating groups (1NF), partial dependencies (2NF), and transitive dependencies (3NF), plus adding composite B-tree indexes, inspecting EXPLAIN plans, and avoiding full sequential scans.',
+              must_hit_concepts: ['normalization', '3nf', 'index', 'explain', 'foreign key'],
+              red_flag_pitfalls: ['denormalize everything', 'never use indexes'],
+              weight: 35
+            },
+            {
+              question_id: 'BP-POLY1-Q3',
+              stage: 3,
+              subject: 'Data Structures',
+              difficulty: 'intermediate',
+              question: 'Tell me about a time you helped struggling students master complex algorithms or debugging under tight exam/project deadlines (STAR).',
+              model_answer: 'Use STAR structure naming the cohort challenge, target pass/skill metric, peer-learning or live tracing actions taken, and verified student score improvement.',
+              must_hit_concepts: ['cohort', 'tracing', 'metric', 'improvement'],
+              red_flag_pitfalls: ['skipped struggling students'],
+              weight: 25
+            },
+            {
+              question_id: 'BP-POLY1-Q4',
+              stage: 4,
+              subject: 'Linux & Python',
+              difficulty: 'senior_hard',
+              question: 'If 120 diploma students run Python scripts concurrently on a lab server causing CPU/memory contention, how do you diagnose and isolate workloads on Linux?',
+              model_answer: 'Inspect processes via top/htop and vmstat, enforce ulimit/cgroups resource quotas, containerize student sandboxes, and verify memory ceilings.',
+              must_hit_concepts: ['cgroups', 'ulimit', 'process', 'memory', 'isolation'],
+              red_flag_pitfalls: ['reboot server constantly'],
+              weight: 20
+            }
+          ]
+        }
       },
       {
         opening_id: 'JOB-POLY-02',
@@ -143,7 +202,32 @@ const cleanAndSeed = async () => {
         min_experience_years: 1,
         vacancies: 1,
         salary_range: '₹40,000 - ₹60,000 / month',
-        status: 'active'
+        status: 'active',
+        interview_blueprint: {
+          difficulty_level: 'intermediate',
+          source_mode: 'hybrid',
+          strictness: 'balanced',
+          pass_cutoff_pct: 78,
+          min_integrity_pct: 80,
+          subjects: [
+            { name: 'React & State Architecture', weight: 30 },
+            { name: 'Node.js & Express Security', weight: 35 },
+            { name: 'MongoDB Transactions', weight: 35 }
+          ],
+          question_bank: [
+            {
+              question_id: 'BP-POLY2-Q2',
+              stage: 2,
+              subject: 'MongoDB Transactions',
+              difficulty: 'intermediate',
+              question: 'In an institutional fee payment portal using Node.js and MongoDB, how do you guarantee double-payment idempotency and prevent NoSQL operator injection?',
+              model_answer: 'Enforce unique idempotency keys with atomic writes/transactions, validate HMAC payment webhooks, enable Mongoose sanitizeFilter, and strip $ operators cleanly.',
+              must_hit_concepts: ['idempotency', 'transaction', 'sanitize', 'webhook'],
+              red_flag_pitfalls: ['trust client amount'],
+              weight: 40
+            }
+          ]
+        }
       },
       {
         opening_id: 'JOB-POLY-03',
@@ -155,7 +239,32 @@ const cleanAndSeed = async () => {
         min_experience_years: 1,
         vacancies: 3,
         salary_range: '₹25,000 - ₹35,000 / month',
-        status: 'active'
+        status: 'active',
+        interview_blueprint: {
+          difficulty_level: 'foundation',
+          source_mode: 'hybrid',
+          strictness: 'balanced',
+          pass_cutoff_pct: 75,
+          min_integrity_pct: 80,
+          subjects: [
+            { name: 'Networking & VLAN', weight: 40 },
+            { name: 'Hardware Diagnostics', weight: 35 },
+            { name: 'Linux Administration', weight: 25 }
+          ],
+          question_bank: [
+            {
+              question_id: 'BP-POLY3-Q2',
+              stage: 2,
+              subject: 'Networking & VLAN',
+              difficulty: 'foundation',
+              question: 'A 40-seat computer lab loses internet access simultaneously. Walk through your OSI-layer diagnostic checklist from physical cabling to DNS/DHCP.',
+              model_answer: 'Check switch link LEDs and RJ45 cabling (Layer 1), inspect VLAN trunking (Layer 2), verify gateway/IP lease (Layer 3), and test ping/nslookup for DNS resolution.',
+              must_hit_concepts: ['dhcp', 'dns', 'vlan', 'ping', 'switch'],
+              red_flag_pitfalls: ['reinstall windows immediately'],
+              weight: 40
+            }
+          ]
+        }
       },
       {
         opening_id: 'JOB-APEX-01',
@@ -167,7 +276,66 @@ const cleanAndSeed = async () => {
         min_experience_years: 2,
         vacancies: 3,
         salary_range: '₹8,00,000 - ₹14,00,000 CTC',
-        status: 'active'
+        status: 'active',
+        interview_blueprint: {
+          difficulty_level: 'senior_hard',
+          source_mode: 'hybrid',
+          strictness: 'strict',
+          pass_cutoff_pct: 85,
+          min_integrity_pct: 85,
+          subjects: [
+            { name: 'System Design & API Scaling', weight: 35 },
+            { name: 'React Performance', weight: 25 },
+            { name: 'MongoDB & Redis Caching', weight: 25 },
+            { name: 'Security & Docker', weight: 15 }
+          ],
+          question_bank: [
+            {
+              question_id: 'BP-APEX1-Q1',
+              stage: 1,
+              subject: 'React Performance',
+              difficulty: 'intermediate',
+              question: 'Introduce your highest-scale full-stack architecture and explain why you fit Enterprise MERN Engineering at Apex Systems.',
+              model_answer: 'Highlight end-to-end production ownership across React rendering optimization, Node API concurrency, database indexing, and quantified SLA gains.',
+              must_hit_concepts: ['react', 'node.js', 'production', 'latency'],
+              red_flag_pitfalls: ['no production metrics'],
+              weight: 20
+            },
+            {
+              question_id: 'BP-APEX1-Q2',
+              stage: 2,
+              subject: 'MongoDB & Redis Caching',
+              difficulty: 'senior_hard',
+              question: 'How would you scale a multi-tenant Node.js + MongoDB API experiencing 10x read spikes without stale cache bugs or cross-tenant data leaks?',
+              model_answer: 'Use tenant-prefixed Redis cache keys with short TTL and write-through invalidation, compound MongoDB tenant indexes, JWT RLS scope enforcement, and rate limiting.',
+              must_hit_concepts: ['redis', 'tenant', 'index', 'invalidation', 'rate limit'],
+              red_flag_pitfalls: ['shared global cache without tenant key'],
+              weight: 35
+            },
+            {
+              question_id: 'BP-APEX1-Q3',
+              stage: 3,
+              subject: 'System Design & API Scaling',
+              difficulty: 'senior_hard',
+              question: 'Describe a severe production outage or race condition you resolved end-to-end using STAR methodology.',
+              model_answer: 'Present incident scope, availability target, root-cause tracing via distributed logs/locks/queues, idempotency fix, and measured MTTR reduction.',
+              must_hit_concepts: ['outage', 'root cause', 'idempotent', 'mttr'],
+              red_flag_pitfalls: ['ignored monitoring'],
+              weight: 25
+            },
+            {
+              question_id: 'BP-APEX1-Q4',
+              stage: 4,
+              subject: 'Security & Docker',
+              difficulty: 'senior_hard',
+              question: 'When deploying containerized microservices in Docker, how do you prevent IDOR vulnerabilities, JWT forgery, and container privilege escalation?',
+              model_answer: 'Enforce RS256/HS256 secret rotation, object-level ownership checks, non-root Docker user, minimal multi-stage Alpine images, and strict CORS/Helmet headers.',
+              must_hit_concepts: ['idor', 'jwt', 'non-root', 'rbac', 'cors'],
+              red_flag_pitfalls: ['run container as root'],
+              weight: 20
+            }
+          ]
+        }
       },
       {
         opening_id: 'JOB-APEX-02',
@@ -179,7 +347,32 @@ const cleanAndSeed = async () => {
         min_experience_years: 3,
         vacancies: 2,
         salary_range: '₹12,00,000 - ₹18,00,000 CTC',
-        status: 'active'
+        status: 'active',
+        interview_blueprint: {
+          difficulty_level: 'senior_hard',
+          source_mode: 'hybrid',
+          strictness: 'strict',
+          pass_cutoff_pct: 85,
+          min_integrity_pct: 85,
+          subjects: [
+            { name: 'Kubernetes & Containers', weight: 35 },
+            { name: 'AWS & Terraform IaC', weight: 35 },
+            { name: 'CI/CD & Observability', weight: 30 }
+          ],
+          question_bank: [
+            {
+              question_id: 'BP-APEX2-Q2',
+              stage: 2,
+              subject: 'Kubernetes & Containers',
+              difficulty: 'senior_hard',
+              question: 'How do you design zero-downtime blue/green or canary rollouts on Kubernetes while enforcing HPA autoscaling and Pod Security?',
+              model_answer: 'Configure readiness/liveness probes, PodDisruptionBudgets, Argo/Ingress traffic shifting, HPA memory/CPU metrics, and non-root securityContext.',
+              must_hit_concepts: ['readiness', 'canary', 'hpa', 'pdb', 'rollback'],
+              red_flag_pitfalls: ['delete running pods manually'],
+              weight: 40
+            }
+          ]
+        }
       }
     ];
 

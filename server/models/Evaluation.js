@@ -97,9 +97,18 @@ const EvaluationSchema = new mongoose.Schema({
       composite_score: { type: Number, default: 0 },
       wpm: { type: Number, default: 0 },
       filler_count: { type: Number, default: 0 },
-      feedback: { type: String, default: '' }
+      feedback: { type: String, default: '' },
+      baseline_question_id: { type: String, default: '' },
+      baseline_coverage_pct: { type: Number, default: null },
+      matched_concepts: { type: [String], default: [] },
+      missed_concepts: { type: [String], default: [] },
+      model_answer_excerpt: { type: String, default: '' }
     }],
     default: []
+  },
+  baseline_coverage_avg: {
+    type: Number,
+    default: null
   },
   cutoff_qualified: {
     type: Boolean,

@@ -35,7 +35,10 @@ const {
 } = require('./services/cryptoSeal');
 const {
   analyzeResumeServer,
-  verifyEvaluationScoresServer
+  verifyEvaluationScoresServer,
+  normalizeBlueprintPayload,
+  sanitizeBlueprintForCandidate,
+  evaluateInterviewTurnServer
 } = require('./services/proprietaryEngine');
 const {
   sanitizeInputMiddleware,
@@ -293,9 +296,10 @@ app.get('/api/openings/public', async (req, res) => {
       filter.tenant_id = tenantReq;
     }
     const openings = await JobOpening.find(filter)
-      .select('opening_id tenant_id title department description required_skills min_experience_years vacancies salary_range status createdAt')
+      .select('opening_id tenant_id title department description required_skills min_experience_years vacancies salary_range status interview_blueprint createdAt')
       .sort({ createdAt: -1 });
-    res.json({ success: true, count: openings.length, data: openings });
+    const sanitized = openings.map((o) => sanitizeBlueprintForCandidate(o));
+    res.json({ success: true, count: sanitized.length, data: sanitized });
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -592,7 +596,10 @@ app.get('/api/openings', authenticateToken, async (req, res) => {
     }
 
     const openings = await JobOpening.find(filter).sort({ createdAt: -1 });
-    res.json({ success: true, count: openings.length, data: openings });
+    const output = req.user.role === 'candidate'
+      ? openings.map((o) => sanitizeBlueprintForCandidate(o))
+      : openings;
+    res.json({ success: true, count: output.length, data: output });
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -605,6 +612,9 @@ app.post('/api/openings', authenticateToken, requireRole('hr_recruiter', 'admin'
 
     const payload = {
       ...stripImmutableFields(req.body),
+      ...(req.body?.interview_blueprint
+        ? { interview_blueprint: normalizeBlueprintPayload(req.body.interview_blueprint) }
+        : {}),
       tenant_id: scope.tenant || req.body?.tenant_id,
       opening_id: trimString(req.body?.opening_id) || `JOB-${nextUniqueTimestamp().slice(-5)}`
     };
@@ -639,6 +649,9 @@ app.patch('/api/openings/:id', authenticateToken, requireRole('hr_recruiter', 'a
     if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant mutation blocked (RLS)' });
 
     const updates = stripImmutableFields(req.body, ['opening_id', 'tenant_id']);
+    if (updates.interview_blueprint !== undefined) {
+      updates.interview_blueprint = normalizeBlueprintPayload(updates.interview_blueprint);
+    }
     const opening = await JobOpening.findOneAndUpdate(
       { opening_id: existing.opening_id },
       updates,
@@ -651,6 +664,42 @@ app.patch('/api/openings/:id', authenticateToken, requireRole('hr_recruiter', 'a
       resource_type: 'job_opening',
       resource_id: opening.opening_id,
       details: { status: opening.status }
+    });
+
+    res.json({ success: true, data: opening });
+  } catch (err) {
+    sendSafeError(res, 400, err);
+  }
+});
+
+app.patch('/api/openings/:id/blueprint', authenticateToken, requireRole('hr_recruiter', 'admin'), async (req, res) => {
+  try {
+    const existing = await JobOpening.findOne({ opening_id: trimString(req.params.id) });
+    if (!existing) return res.status(404).json({ error: 'Job opening not found' });
+
+    const scope = await resolveTenantScope(req, existing.tenant_id);
+    if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant blueprint mutation blocked (RLS)' });
+
+    const rawBlueprint = req.body?.interview_blueprint ?? req.body ?? {};
+    const normalized = normalizeBlueprintPayload(rawBlueprint);
+
+    const opening = await JobOpening.findOneAndUpdate(
+      { opening_id: existing.opening_id },
+      { $set: { interview_blueprint: normalized } },
+      { new: true, runValidators: true }
+    );
+
+    await logAuditEvent(req, {
+      action: 'BLUEPRINT_UPDATED',
+      tenant_id: opening.tenant_id,
+      resource_type: 'job_opening',
+      resource_id: opening.opening_id,
+      details: {
+        difficulty: normalized.difficulty_level,
+        source_mode: normalized.source_mode,
+        cutoff: normalized.pass_cutoff_pct,
+        questions_count: normalized.question_bank.length
+      }
     });
 
     res.json({ success: true, data: opening });
@@ -985,6 +1034,44 @@ app.get('/api/evaluations/:candidateId', authenticateToken, async (req, res) => 
   }
 });
 
+app.post('/api/evaluations/score-turn', authenticateToken, async (req, res) => {
+  try {
+    const openingId = trimString(req.body?.opening_id);
+    const candidateId = trimString(req.body?.candidate_id);
+
+    let candidateDoc = null;
+    if (candidateId) {
+      candidateDoc = await Candidate.findOne({ candidate_id: candidateId });
+      if (candidateDoc && !(await enforceCandidateAccess(req, candidateDoc))) {
+        return res.status(403).json({ error: 'Forbidden: cross-tenant or IDOR turn access blocked' });
+      }
+    }
+
+    const resolvedOpeningId = openingId || candidateDoc?.opening_id || '';
+    const opening = resolvedOpeningId ? await JobOpening.findOne({ opening_id: resolvedOpeningId }) : null;
+    if (opening) {
+      const scope = await resolveTenantScope(req, opening.tenant_id);
+      if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant evaluation blocked (RLS)' });
+    }
+
+    const result = evaluateInterviewTurnServer({
+      question: req.body?.question || '',
+      answerText: req.body?.answerText || req.body?.answer || '',
+      durationSec: Number(req.body?.durationSec) || 45,
+      wpm: req.body?.wpm,
+      fillerCount: req.body?.fillerCount,
+      proctoringFlags: req.body?.proctoringFlags || {},
+      opening,
+      stage: req.body?.stage || 2,
+      question_id: req.body?.question_id || ''
+    });
+
+    res.json({ success: true, data: result });
+  } catch (err) {
+    sendSafeError(res, 400, err);
+  }
+});
+
 app.post('/api/evaluations', authenticateToken, async (req, res) => {
   try {
     const candidateId = trimString(req.body?.candidate_id);
@@ -996,8 +1083,10 @@ app.post('/api/evaluations', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Forbidden: cross-tenant or IDOR mutation blocked' });
     }
 
-    // Authoritative server-side score calculation & proctor integrity enforcement
-    const verifiedScores = verifyEvaluationScoresServer(req.body);
+    const opening = await JobOpening.findOne({ opening_id: existingCand.opening_id });
+
+    // Authoritative server-side score calculation, baseline coverage verification & proctor integrity enforcement
+    const verifiedScores = verifyEvaluationScoresServer(req.body, opening);
     const claimedComposite = Number(req.body?.composite_score) || 0;
     if (Math.abs(claimedComposite - verifiedScores.composite_score) > 10 || verifiedScores.injection_blocked) {
       await logAuditEvent(req, {
@@ -1043,7 +1132,6 @@ app.post('/api/evaluations', authenticateToken, async (req, res) => {
 
       const existingLetter = await OfficialLetter.findOne({ candidate_id: candidateId });
       if (!existingLetter) {
-        const opening = await JobOpening.findOne({ opening_id: existingCand.opening_id });
         const isCollege = existingCand.tenant_id === 'govt_polytechnic';
         const baseLetter = {
           letter_id: `LTR-DFT-${nextUniqueTimestamp().slice(-5)}`,

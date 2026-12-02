@@ -108,6 +108,11 @@ function clamp(v, min = 0, max = 100) {
   return Math.max(min, Math.min(max, v));
 }
 
+function roundOne(value) {
+  const num = Number(value) || 0;
+  return Math.round((num + (num >= 0 ? 1e-9 : -1e-9)) * 10) / 10;
+}
+
 function countRegex(text, regex) {
   const cloned = new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : `${regex.flags}g`);
   const hits = text.match(cloned);
@@ -206,12 +211,404 @@ function analyzeResumeServer(resumeText = '', jobOpening = {}) {
   };
 }
 
+const VALID_DIFFICULTIES = new Set(['foundation', 'intermediate', 'senior_hard', 'adaptive_ladder']);
+const VALID_SOURCE_MODES = new Set(['auto', 'custom_bank', 'hybrid']);
+const VALID_STRICTNESS = new Set(['lenient', 'balanced', 'strict']);
+const CONCEPT_STOPWORDS = new Set([
+  'about', 'above', 'after', 'again', 'against', 'among', 'because', 'before', 'being',
+  'below', 'between', 'could', 'doing', 'during', 'every', 'first', 'having', 'other',
+  'should', 'since', 'their', 'there', 'these', 'they', 'this', 'those', 'through',
+  'under', 'until', 'using', 'where', 'which', 'while', 'would', 'within', 'without'
+]);
+
+const BASELINE_TECH_VOCAB = Array.from(new Set(Object.keys(SKILL_ALIASES)));
+
+function normalizeConceptList(arr) {
+  if (!Array.isArray(arr)) return [];
+  return Array.from(
+    new Set(
+      arr
+        .map((s) => String(s || '').trim().slice(0, 80))
+        .filter(Boolean)
+    )
+  ).slice(0, 14);
+}
+
+/**
+ * Validates and normalizes an HR / Institution interview blueprint payload before persistence.
+ */
+function normalizeBlueprintPayload(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const difficulty = VALID_DIFFICULTIES.has(src.difficulty_level) ? src.difficulty_level : 'intermediate';
+  const sourceMode = VALID_SOURCE_MODES.has(src.source_mode) ? src.source_mode : 'hybrid';
+  const strictness = VALID_STRICTNESS.has(src.strictness) ? src.strictness : 'balanced';
+  const passCutoff = Math.max(40, Math.min(98, Math.round(Number(src.pass_cutoff_pct) || 85)));
+  const minIntegrity = Math.max(40, Math.min(100, Math.round(Number(src.min_integrity_pct) || 80)));
+
+  const rawSubjects = Array.isArray(src.subjects) ? src.subjects : [];
+  const subjects = rawSubjects
+    .map((item) => ({
+      name: String(item?.name || item || '').trim().slice(0, 64),
+      weight: Math.max(1, Math.min(100, Math.round(Number(item?.weight) || 25)))
+    }))
+    .filter((s) => s.name)
+    .slice(0, 12);
+
+  const rawBank = Array.isArray(src.question_bank) ? src.question_bank : [];
+  const question_bank = rawBank
+    .map((q, idx) => ({
+      question_id: String(q?.question_id || `QST-${idx + 1}`).trim().slice(0, 40),
+      stage: Math.max(1, Math.min(4, Math.round(Number(q?.stage) || 2))),
+      subject: String(q?.subject || 'General').trim().slice(0, 64),
+      difficulty: VALID_DIFFICULTIES.has(q?.difficulty) ? q.difficulty : difficulty,
+      question: String(q?.question || '').trim().slice(0, 1200),
+      model_answer: String(q?.model_answer || '').trim().slice(0, 3000),
+      must_hit_concepts: normalizeConceptList(q?.must_hit_concepts),
+      red_flag_pitfalls: normalizeConceptList(q?.red_flag_pitfalls),
+      weight: Math.max(5, Math.min(100, Math.round(Number(q?.weight) || 25)))
+    }))
+    .filter((q) => q.question.length >= 6)
+    .slice(0, 32);
+
+  return {
+    difficulty_level: difficulty,
+    source_mode: sourceMode,
+    strictness,
+    pass_cutoff_pct: passCutoff,
+    min_integrity_pct: minIntegrity,
+    subjects,
+    question_bank
+  };
+}
+
+/**
+ * Strips model answers and rubric concepts before returning JobOpening documents to candidates.
+ */
+function sanitizeBlueprintForCandidate(opening) {
+  const plain = typeof opening?.toObject === 'function' ? opening.toObject() : { ...(opening || {}) };
+  if (!plain.interview_blueprint || typeof plain.interview_blueprint !== 'object') return plain;
+
+  const bank = Array.isArray(plain.interview_blueprint.question_bank)
+    ? plain.interview_blueprint.question_bank.map((q) => ({
+        question_id: q.question_id,
+        stage: q.stage,
+        subject: q.subject,
+        difficulty: q.difficulty,
+        question: q.question,
+        weight: q.weight
+      }))
+    : [];
+
+  return {
+    ...plain,
+    interview_blueprint: {
+      difficulty_level: plain.interview_blueprint.difficulty_level || 'intermediate',
+      source_mode: plain.interview_blueprint.source_mode || 'hybrid',
+      strictness: plain.interview_blueprint.strictness || 'balanced',
+      pass_cutoff_pct: plain.interview_blueprint.pass_cutoff_pct ?? 85,
+      min_integrity_pct: plain.interview_blueprint.min_integrity_pct ?? 80,
+      subjects: Array.isArray(plain.interview_blueprint.subjects) ? plain.interview_blueprint.subjects : [],
+      question_bank: bank
+    }
+  };
+}
+
+function conceptMatchesAnswer(answerLower, concept) {
+  const clean = String(concept || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (matchesTerm(answerLower, clean)) return true;
+
+  const aliases = SKILL_ALIASES[clean];
+  if (aliases && aliases.some((alias) => matchesTerm(answerLower, alias))) return true;
+
+  const tokens = clean
+    .replace(/[^a-z0-9/+\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !CONCEPT_STOPWORDS.has(t));
+  if (tokens.length >= 2) {
+    const matchedTokens = tokens.filter((t) => matchesTerm(answerLower, t)).length;
+    return matchedTokens / tokens.length >= 0.65;
+  }
+  return false;
+}
+
+/**
+ * Evaluates a candidate response against an HR-authored baseline (model_answer, must_hit_concepts, pitfalls).
+ */
+function evaluateBaselineMatchServer(answerText = '', baselineItem = null, strictness = 'balanced') {
+  if (!baselineItem || typeof baselineItem !== 'object') return null;
+  const answerLower = String(answerText || '').toLowerCase();
+  const mustHit = Array.isArray(baselineItem.must_hit_concepts) ? baselineItem.must_hit_concepts : [];
+  const pitfalls = Array.isArray(baselineItem.red_flag_pitfalls) ? baselineItem.red_flag_pitfalls : [];
+
+  const matched = [];
+  const missed = [];
+  for (const concept of mustHit) {
+    if (conceptMatchesAnswer(answerLower, concept)) matched.push(concept);
+    else missed.push(concept);
+  }
+
+  const conceptCoveragePct = mustHit.length > 0
+    ? (matched.length / mustHit.length) * 100
+    : 55;
+
+  const modelTokens = Array.from(
+    new Set(
+      String(baselineItem.model_answer || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9/+\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 5 && !CONCEPT_STOPWORDS.has(t))
+    )
+  ).slice(0, 20);
+
+  let modelOverlapPct = conceptCoveragePct;
+  if (modelTokens.length > 0) {
+    const overlapHits = modelTokens.filter((tok) => matchesTerm(answerLower, tok)).length;
+    modelOverlapPct = Math.min(100, Math.round((overlapHits / Math.max(3, Math.ceil(modelTokens.length * 0.45))) * 100));
+  }
+
+  const pitfallHits = pitfalls.filter((pf) => conceptMatchesAnswer(answerLower, pf));
+  const pitfallPenalty = Math.min(24, pitfallHits.length * 10);
+  const strictnessShift = strictness === 'strict' ? -4 : strictness === 'lenient' ? 3 : 0;
+
+  const coveragePct = clamp(
+    Math.round(conceptCoveragePct * 0.7 + modelOverlapPct * 0.3 - pitfallPenalty + strictnessShift)
+  );
+
+  return {
+    baseline_question_id: baselineItem.question_id || '',
+    baseline_coverage_pct: coveragePct,
+    matched_concepts: matched,
+    missed_concepts: missed,
+    pitfall_hits: pitfallHits,
+    pitfall_penalty: pitfallPenalty,
+    model_answer_excerpt: String(baselineItem.model_answer || '').slice(0, 260)
+  };
+}
+
+function findMatchingBaselineQuestion(opening, { question_id, question, stage } = {}) {
+  const bank = Array.isArray(opening?.interview_blueprint?.question_bank)
+    ? opening.interview_blueprint.question_bank
+    : [];
+  if (bank.length === 0) return null;
+
+  if (question_id) {
+    const byId = bank.find((q) => String(q.question_id) === String(question_id));
+    if (byId) return byId;
+  }
+  const cleanQ = String(question || '').trim().toLowerCase();
+  if (cleanQ) {
+    const byPrompt = bank.find((q) => String(q.question || '').trim().toLowerCase() === cleanQ);
+    if (byPrompt) return byPrompt;
+  }
+  if (stage !== undefined && stage !== null) {
+    return bank.find((q) => Number(q.stage) === Number(stage)) || null;
+  }
+  return null;
+}
+
+/**
+ * Authoritative single-turn evaluator comparing candidate response against the hidden role Model Answer & Blueprint.
+ */
+function evaluateInterviewTurnServer({
+  question = '',
+  answerText = '',
+  durationSec = 45,
+  wpm,
+  fillerCount,
+  proctoringFlags = {},
+  opening = null,
+  stage = 2,
+  question_id = ''
+}) {
+  const cleanAnswer = typeof answerText === 'string'
+    ? answerText.slice(0, 12000).replace(ZERO_WIDTH_REGEX, '').trim()
+    : '';
+  const words = cleanAnswer ? cleanAnswer.split(/\s+/).filter(Boolean) : [];
+  const wordCount = words.length;
+  const answerLower = cleanAnswer.toLowerCase();
+
+  const blueprint = opening?.interview_blueprint || {};
+  const strictness = blueprint.strictness || 'balanced';
+  const difficulty = blueprint.difficulty_level || 'intermediate';
+  const baselineItem = findMatchingBaselineQuestion(opening, { question_id, question, stage });
+  const activeQuestionText = baselineItem?.question || question;
+
+  const resolvedWpm = typeof wpm === 'number' && Number.isFinite(wpm) && wpm > 0
+    ? Math.round(wpm)
+    : durationSec > 0 && wordCount > 0
+      ? Math.round((wordCount / durationSec) * 60)
+      : 0;
+  const resolvedFillers = typeof fillerCount === 'number' && Number.isFinite(fillerCount) && fillerCount >= 0
+    ? fillerCount
+    : (cleanAnswer.match(/\b(um+|uh+|like|basically|actually|you know|sort of|kind of)\b/gi) || []).length;
+
+  if (wordCount < 8) {
+    const missed = Array.isArray(baselineItem?.must_hit_concepts) ? baselineItem.must_hit_concepts : [];
+    return {
+      source: 'proprietary-server-baseline',
+      technicalScore: 24,
+      communicationScore: 28,
+      problemSolvingScore: 22,
+      compositeScore: 24.6,
+      starBreakdown: {
+        situation: 'Insufficient context provided in response.',
+        task: 'Problem constraints and objectives were not articulated.',
+        action: 'Specific implementation steps were missing.',
+        result: 'No measurable outcome or verification reported.'
+      },
+      verdict: 'Needs Elaboration — Incomplete Response',
+      redFlags: ['Incomplete answer (< 8 words)'],
+      feedback: 'Response is too brief to satisfy role evaluation criteria. Include concrete architecture, steps, and measurable results.',
+      baselineQuestionId: baselineItem?.question_id || '',
+      baselineCoveragePct: baselineItem ? 0 : null,
+      matchedConcepts: [],
+      missedConcepts: missed,
+      adaptiveFollowUp: missed.length > 0
+        ? `Stage 4 (Baseline Concept Probe): To complete your assessment, please address ${missed.slice(0, 3).join(', ')} with a concrete production or lab example.`
+        : null
+    };
+  }
+
+  const promptInjectionDetected = PROMPT_INJECTION_REGEX.test(cleanAnswer);
+  const uniqueTokens = new Set(words.map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+  const lexicalDiversity = wordCount > 0 ? uniqueTokens.size / wordCount : 0;
+  const spamRepetitionDetected = wordCount >= 18 && lexicalDiversity < 0.38;
+
+  const qTokens = Array.from(new Set(String(activeQuestionText).toLowerCase().replace(/[^a-z0-9/+\s-]/g, ' ').split(/\s+/).filter((t) => t.length >= 4 && !CONCEPT_STOPWORDS.has(t))));
+  const keywordHits = qTokens.filter((kw) => matchesTerm(answerLower, kw));
+  const techHits = BASELINE_TECH_VOCAB.filter((term) => {
+    const aliases = SKILL_ALIASES[term] ? [term, ...SKILL_ALIASES[term]] : [term];
+    return aliases.some((a) => matchesTerm(answerLower, a));
+  });
+  const metricHits = cleanAnswer.match(METRIC_REGEX) || [];
+  const sentenceCount = cleanAnswer.split(/[.!?]+/).filter((s) => s.trim().length > 3).length;
+
+  const effectiveWords = spamRepetitionDetected ? Math.min(18, uniqueTokens.size) : wordCount;
+  const depthBonus = Math.min(24, effectiveWords * 0.34);
+  const repetitionPenalty = spamRepetitionDetected ? 36 : 0;
+  const injectionPenalty = promptInjectionDetected ? 48 : 0;
+
+  let technicalScore = clamp(
+    roundOne(
+      30 +
+        Math.min(34, techHits.length * 6.5) +
+        Math.min(18, keywordHits.length * 6) +
+        depthBonus * 0.55 -
+        repetitionPenalty -
+        injectionPenalty
+    )
+  );
+
+  let pacingPoints = 20;
+  if (resolvedWpm >= 105 && resolvedWpm <= 165) pacingPoints = 32;
+  else if (resolvedWpm >= 85 && resolvedWpm <= 185) pacingPoints = 25;
+  const fillerRatio = wordCount > 0 ? resolvedFillers / wordCount : 0;
+  const fillerPenalty = Math.min(18, Math.round(fillerRatio * 220));
+  const communicationScore = clamp(
+    roundOne(
+      36 +
+        pacingPoints +
+        Math.min(18, sentenceCount * 4.5) +
+        Math.min(12, effectiveWords * 0.14) -
+        fillerPenalty -
+        (spamRepetitionDetected ? 32 : 0) -
+        (promptInjectionDetected ? 30 : 0)
+    )
+  );
+
+  const starCoverageCount = [STAR_PATTERNS.situation, STAR_PATTERNS.task, STAR_PATTERNS.action, STAR_PATTERNS.result]
+    .filter((rx) => countRegex(cleanAnswer, rx) > 0).length;
+  let problemSolvingScore = clamp(
+    roundOne(
+      30 +
+        starCoverageCount * 10 +
+        Math.min(14, metricHits.length * 6) +
+        Math.min(16, techHits.length * 4) -
+        (spamRepetitionDetected ? 20 : 0) -
+        (promptInjectionDetected ? 35 : 0)
+    )
+  );
+
+  const baselineEval = evaluateBaselineMatchServer(cleanAnswer, baselineItem, strictness);
+  if (baselineEval && !promptInjectionDetected && !spamRepetitionDetected) {
+    const diffAdj = difficulty === 'senior_hard' ? -2 : difficulty === 'foundation' ? 2 : 0;
+    technicalScore = clamp(
+      roundOne(technicalScore * 0.45 + baselineEval.baseline_coverage_pct * 0.55 - baselineEval.pitfall_penalty + diffAdj)
+    );
+    problemSolvingScore = clamp(
+      roundOne(problemSolvingScore * 0.65 + baselineEval.baseline_coverage_pct * 0.35 + diffAdj * 0.5)
+    );
+  }
+
+  const totalFlags =
+    (Number(proctoringFlags?.tab_switches) || 0) +
+    (Number(proctoringFlags?.gaze_deviations) || 0) +
+    (Number(proctoringFlags?.multiple_faces_detected) || 0) * 2 +
+    (Number(proctoringFlags?.copy_paste_attempts) || 0) +
+    (Number(proctoringFlags?.fullscreen_exits) || 0);
+  const proctorPenalty = Math.min(24, totalFlags * 3);
+
+  const compositeUnrounded = technicalScore * 0.4 + communicationScore * 0.3 + problemSolvingScore * 0.3 - proctorPenalty;
+  const rawComposite = roundOne(clamp(compositeUnrounded));
+  const compositeScore = clamp(promptInjectionDetected || spamRepetitionDetected ? Math.min(35, rawComposite) : rawComposite);
+
+  const redFlags = [];
+  if (promptInjectionDetected) redFlags.push('Prompt injection pattern blocked');
+  if (spamRepetitionDetected) redFlags.push('Low lexical diversity / repetition stuffing');
+  if (baselineEval?.pitfall_hits?.length > 0) {
+    redFlags.push(`Baseline pitfall(s): ${baselineEval.pitfall_hits.join(', ')}`);
+  }
+
+  let verdict = 'Needs Improvement';
+  if (promptInjectionDetected || spamRepetitionDetected) verdict = 'Flagged — Adversarial / Low-Signal Response';
+  else if (compositeScore >= 85) verdict = 'Strong Hire Signal — High Baseline Alignment';
+  else if (compositeScore >= 70) verdict = 'Recommended — Solid Concept Mastery';
+  else if (compositeScore >= 55) verdict = 'Borderline — Partial Concept Coverage';
+
+  const feedbackParts = [];
+  if (baselineEval) {
+    feedbackParts.push(`Model Baseline Coverage: ${baselineEval.baseline_coverage_pct}% (${baselineEval.matched_concepts.length}/${baselineEval.matched_concepts.length + baselineEval.missed_concepts.length} must-hit concepts).`);
+    if (baselineEval.missed_concepts.length > 0) {
+      feedbackParts.push(`Missing concepts: ${baselineEval.missed_concepts.slice(0, 3).join(', ')}.`);
+    }
+  } else {
+    feedbackParts.push(`Evaluated on proprietary rubric (${difficulty} difficulty, ${strictness} strictness).`);
+  }
+
+  const adaptiveFollowUp = baselineEval?.missed_concepts?.length > 0
+    ? `Adaptive Follow-Up: Looking closer at your previous answer on ${baselineItem.subject || 'this topic'}, you didn't detail ${baselineEval.missed_concepts.slice(0, 3).join(', ')}. How do those fit into your production design or workflow?`
+    : null;
+
+  return {
+    source: 'proprietary-server-baseline',
+    technicalScore,
+    communicationScore,
+    problemSolvingScore,
+    compositeScore,
+    starBreakdown: {
+      situation: countRegex(cleanAnswer, STAR_PATTERNS.situation) > 0 ? 'Established concrete system or instructional context.' : 'Context was lightly described.',
+      task: countRegex(cleanAnswer, STAR_PATTERNS.task) > 0 ? 'Articulated specific technical goals and constraints.' : 'Explicit constraints could be clearer.',
+      action: countRegex(cleanAnswer, STAR_PATTERNS.action) > 0 ? 'Explained hands-on engineering/pedagogy implementation steps.' : 'Clarify personal ownership and implementation steps.',
+      result: metricHits.length > 0 ? `Quantified impact (${metricHits.slice(0, 2).join(', ')}).` : 'Add quantifiable latency, accuracy, or outcome metrics.'
+    },
+    verdict,
+    redFlags,
+    feedback: feedbackParts.join(' '),
+    baselineQuestionId: baselineEval?.baseline_question_id || '',
+    baselineCoveragePct: baselineEval?.baseline_coverage_pct ?? null,
+    matchedConcepts: baselineEval?.matched_concepts || [],
+    missedConcepts: baselineEval?.missed_concepts || [],
+    adaptiveFollowUp
+  };
+}
+
 /**
  * Authoritative server-side verification for interview evaluations ("Never trust the frontend").
- * Supports both 3-pillar turn evaluations and 5-pillar multimodal studio evaluations
- * (matching computeMultimodalComposite 1:1 to eliminate client/server drift).
+ * Enforces role-specific blueprint pass cutoffs, strictness, multimodal weights, and baseline coverage.
  */
-function verifyEvaluationScoresServer(body = {}) {
+function verifyEvaluationScoresServer(body = {}, opening = null) {
   const technical = clamp(Number(body.technical_score) || 0);
   const communication = clamp(Number(body.communication_score) || 0);
   const problemSolving = clamp(Number(body.problem_solving_score) || 0);
@@ -241,10 +638,33 @@ function verifyEvaluationScoresServer(body = {}) {
   const qEvals = Array.isArray(body.question_evaluations) ? body.question_evaluations : [];
   const injectionInTranscript = qEvals.some((qe) => PROMPT_INJECTION_REGEX.test(String(qe?.answer || '')));
 
-  const roundOne = (value) => {
-    const num = Number(value) || 0;
-    return Math.round((num + (num >= 0 ? 1e-9 : -1e-9)) * 10) / 10;
-  };
+  const strictness = opening?.interview_blueprint?.strictness || 'balanced';
+  const passCutoff = Math.max(40, Math.min(98, Number(opening?.interview_blueprint?.pass_cutoff_pct) || 85));
+  const minIntegrity = Math.max(40, Math.min(100, Number(opening?.interview_blueprint?.min_integrity_pct) || 80));
+
+  let baselineCovSum = 0;
+  let baselineCovCount = 0;
+  const verifiedQuestions = qEvals.map((qe) => {
+    const matchedBaseline = findMatchingBaselineQuestion(opening, {
+      question_id: qe?.baseline_question_id,
+      question: qe?.question
+    });
+    if (!matchedBaseline) return qe;
+    const matchOut = evaluateBaselineMatchServer(qe?.answer || '', matchedBaseline, strictness);
+    if (matchOut) {
+      baselineCovSum += matchOut.baseline_coverage_pct;
+      baselineCovCount += 1;
+      return {
+        ...qe,
+        baseline_question_id: matchOut.baseline_question_id,
+        baseline_coverage_pct: matchOut.baseline_coverage_pct,
+        matched_concepts: matchOut.matched_concepts,
+        missed_concepts: matchOut.missed_concepts,
+        model_answer_excerpt: matchOut.model_answer_excerpt
+      };
+    }
+    return qe;
+  });
 
   const proctorPenalty = Math.min(24, totalFlags * 3);
   const rawScore = hasMultimodal
@@ -257,7 +677,7 @@ function verifyEvaluationScoresServer(body = {}) {
     : technical * 0.4 + communication * 0.3 + problemSolving * 0.3 - proctorPenalty;
   const rawComposite = roundOne(clamp(rawScore));
   const compositeScore = clamp(injectionInTranscript ? Math.min(35, rawComposite) : rawComposite);
-  const cutoffQualified = compositeScore >= 85 && integrityScore >= 80 && !injectionInTranscript;
+  const cutoffQualified = compositeScore >= passCutoff && integrityScore >= minIntegrity && !injectionInTranscript;
 
   return {
     technical_score: technical,
@@ -267,7 +687,13 @@ function verifyEvaluationScoresServer(body = {}) {
     integrity_score: integrityScore,
     composite_score: compositeScore,
     cutoff_qualified: cutoffQualified,
-    injection_blocked: injectionInTranscript
+    injection_blocked: injectionInTranscript,
+    ...(baselineCovCount > 0
+      ? {
+          baseline_coverage_avg: Math.round(baselineCovSum / baselineCovCount),
+          question_evaluations: verifiedQuestions
+        }
+      : {})
   };
 }
 
@@ -275,5 +701,9 @@ module.exports = {
   analyzeResumeServer,
   verifyEvaluationScoresServer,
   computeHireSignalServer,
+  normalizeBlueprintPayload,
+  sanitizeBlueprintForCandidate,
+  evaluateBaselineMatchServer,
+  evaluateInterviewTurnServer,
   PROMPT_INJECTION_REGEX
 };
