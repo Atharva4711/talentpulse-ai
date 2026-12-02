@@ -6,9 +6,11 @@
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const path = require('path');
+const bcrypt = require('bcryptjs');
 
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, '../.env') });
+mongoose.set('sanitizeFilter', true);
 
 const User = require('../models/User');
 const JobOpening = require('../models/JobOpening');
@@ -18,8 +20,14 @@ const OfficialLetter = require('../models/OfficialLetter');
 const AssessmentSubmission = require('../models/AssessmentSubmission');
 const InterviewSession = require('../models/InterviewSession');
 const Notification = require('../models/Notification');
+const AuditLog = require('../models/AuditLog');
+const { signOfficialLetterPayload } = require('../services/cryptoSeal');
 
-const MONGO_URI = process.env.MONGODB_URI || "";
+const MONGO_URI = process.env.MONGODB_URI;
+if (!MONGO_URI) {
+  console.error('❌ [Seeder Error] MONGODB_URI is not set in server/.env.');
+  process.exit(1);
+}
 
 const cleanAndSeed = async () => {
   try {
@@ -43,18 +51,19 @@ const cleanAndSeed = async () => {
     await AssessmentSubmission.deleteMany({});
     await InterviewSession.deleteMany({});
     await Notification.deleteMany({});
+    await AuditLog.deleteMany({});
     console.log('✅ Collections purged of messy test data.');
 
     // -------------------------------------------------------------
-    // 1. SEED USERS (Authentication & Role-Based Access)
+    // 1. SEED USERS (Authentication & Role-Based Access with Bcrypt Hashing)
     // -------------------------------------------------------------
-    console.log('\n👥 [Step 2] Seeding Users with Role-Based Access Control...');
-    const users = [
+    console.log('\n👥 [Step 2] Seeding Users with Bcrypt Password Hashing & RBAC...');
+    const rawUsers = [
       {
         user_id: 'USR-CAND-01',
         name: 'Sarah Jones',
         email: 'sarah.jones@example.com',
-        password: 'Password@123', // In production, hash with bcrypt
+        password: 'Password@123',
         role: 'candidate',
         tenant_id: 'govt_polytechnic',
         phone: '+91 98234 56781'
@@ -96,6 +105,13 @@ const cleanAndSeed = async () => {
         phone: '+91 99999 88888'
       }
     ];
+
+    const users = await Promise.all(
+      rawUsers.map(async (u) => ({
+        ...u,
+        password: await bcrypt.hash(u.password, 10)
+      }))
+    );
 
     await User.insertMany(users);
     console.log(`✅ Seeded ${users.length} Users (Candidates, College HR, Corporate HR, System Admin).`);
@@ -406,8 +422,13 @@ const cleanAndSeed = async () => {
       }
     ];
 
-    await OfficialLetter.insertMany(letters);
-    console.log(`✅ Seeded ${letters.length} Official Sealed Documents.`);
+    const signedLetters = letters.map((ltr) => ({
+      ...ltr,
+      ...signOfficialLetterPayload(ltr)
+    }));
+
+    await OfficialLetter.insertMany(signedLetters);
+    console.log(`✅ Seeded ${signedLetters.length} Cryptographically Sealed Documents.`);
 
     // -------------------------------------------------------------
     // 6. SEED ASSESSMENT SUBMISSIONS, INTERVIEW SESSIONS & NOTIFICATIONS
@@ -522,7 +543,19 @@ const cleanAndSeed = async () => {
       }
     ];
     await Notification.insertMany(notifications);
-    console.log(`✅ Seeded ${submissions.length} Assessments, ${sessions.length} Interview Sessions, and ${notifications.length} Notifications.`);
+    await AuditLog.create({
+      audit_id: `AUD-SEED-${Date.now().toString().slice(-6)}`,
+      tenant_id: 'all',
+      actor_id: 'USR-ADMIN-01',
+      actor_role: 'admin',
+      actor_email: 'atharva.teli4711@gmail.com',
+      action: 'SYSTEM_SEED_INITIALIZED',
+      resource_type: 'database',
+      resource_id: 'talentpulse_db',
+      severity: 'info',
+      details: { users_hashed: users.length, sealed_letters: signedLetters.length }
+    });
+    console.log(`✅ Seeded ${submissions.length} Assessments, ${sessions.length} Interview Sessions, ${notifications.length} Notifications, and Audit Log.`);
 
     console.log('\n================================================================');
     console.log('🎉 [COMPLETE] MongoDB Atlas `talentpulse_db` is Clean & Production-Ready!');
