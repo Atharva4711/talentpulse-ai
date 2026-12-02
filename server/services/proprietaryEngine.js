@@ -241,19 +241,21 @@ function verifyEvaluationScoresServer(body = {}) {
   const qEvals = Array.isArray(body.question_evaluations) ? body.question_evaluations : [];
   const injectionInTranscript = qEvals.some((qe) => PROMPT_INJECTION_REGEX.test(String(qe?.answer || '')));
 
+  const roundOne = (value) => {
+    const num = Number(value) || 0;
+    return Math.round((num + (num >= 0 ? 1e-9 : -1e-9)) * 10) / 10;
+  };
+
   const proctorPenalty = Math.min(24, totalFlags * 3);
-  const rawComposite = hasMultimodal
-    ? Number(
-        (
-          technical * 0.35 +
-          problemSolving * 0.25 +
-          communication * 0.2 +
-          confidence * 0.1 +
-          gesture * 0.1 -
-          proctorPenalty
-        ).toFixed(1)
-      )
-    : Number((technical * 0.4 + communication * 0.3 + problemSolving * 0.3 - proctorPenalty).toFixed(1));
+  const rawScore = hasMultimodal
+    ? technical * 0.35 +
+      problemSolving * 0.25 +
+      communication * 0.2 +
+      confidence * 0.1 +
+      gesture * 0.1 -
+      proctorPenalty
+    : technical * 0.4 + communication * 0.3 + problemSolving * 0.3 - proctorPenalty;
+  const rawComposite = roundOne(clamp(rawScore));
   const compositeScore = clamp(injectionInTranscript ? Math.min(35, rawComposite) : rawComposite);
   const cutoffQualified = compositeScore >= 85 && integrityScore >= 80 && !injectionInTranscript;
 
