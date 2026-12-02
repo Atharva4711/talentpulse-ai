@@ -109,15 +109,35 @@ export function runCodingChallenge(challenge, userCode) {
     };
   }
 
+  if (/\b(?:eval|Function|XMLHttpRequest|WebSocket|importScripts)\b/.test(userCode)) {
+    return {
+      passed: 0,
+      total: tests.length,
+      runtimeMs: 0,
+      compileError: 'Security policy: restricted global or dynamic code execution blocked in coding sandbox.',
+      results: tests.map((t, idx) => ({
+        label: t.label || `Test Case ${idx + 1}`,
+        passed: false,
+        actual: undefined,
+        expected: t.expected,
+        error: 'Blocked by sandbox security policy'
+      }))
+    };
+  }
+
   let compiledFn;
   try {
-    // Shadow common browser globals inside the sandboxed function factory.
+    // Shadow browser and global scopes inside strict-mode sandbox factory.
     const factory = new Function(
       'window',
       'document',
       'fetch',
       'localStorage',
       'sessionStorage',
+      'globalThis',
+      'self',
+      'navigator',
+      'indexedDB',
       `
         "use strict";
         ${userCode}
@@ -127,7 +147,17 @@ export function runCodingChallenge(challenge, userCode) {
         return ${fnName};
       `
     );
-    compiledFn = factory(undefined, undefined, undefined, undefined, undefined);
+    compiledFn = factory(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined
+    );
   } catch (err) {
     return {
       passed: 0,

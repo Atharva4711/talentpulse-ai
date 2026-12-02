@@ -183,7 +183,8 @@ function clamp(value, min = 0, max = 100) {
 }
 
 function roundOne(value) {
-  return Math.round(value * 10) / 10;
+  const num = Number(value) || 0;
+  return Math.round((num + (num >= 0 ? 1e-9 : -1e-9)) * 10) / 10;
 }
 
 /**
@@ -215,16 +216,18 @@ export function computeMultimodalComposite({
     confidenceScore !== null &&
     confidenceScore !== undefined &&
     gestureScore !== null &&
-    gestureScore !== undefined
+    gestureScore !== undefined &&
+    Number.isFinite(Number(confidenceScore)) &&
+    Number.isFinite(Number(gestureScore))
   ) {
-    const conf = clamp(Number(confidenceScore) || 0);
-    const gest = clamp(Number(gestureScore) || 0);
+    const conf = clamp(Number(confidenceScore));
+    const gest = clamp(Number(gestureScore));
     raw = tech * 0.35 + prob * 0.25 + comm * 0.2 + conf * 0.1 + gest * 0.1 - proctorPenalty;
   } else {
     raw = tech * 0.4 + comm * 0.3 + prob * 0.3 - proctorPenalty;
   }
 
-  const rounded = roundOne(raw);
+  const rounded = roundOne(clamp(raw));
   return clamp(promptInjectionDetected ? Math.min(35, rounded) : rounded);
 }
 
