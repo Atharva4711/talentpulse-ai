@@ -1,27 +1,59 @@
 /**
- * TalentPulse AI — Deterministic ATS Resume Analysis Engine
- * Performs keyword/skill matching, quantification detection, format auditing, and STAR signal extraction.
+ * TalentPulse AI — Calibrated Enterprise CV & ATS Analysis Engine
+ * O*NET/ESCO multi-domain skill matching, Google XYZ quantification, Amazon STAR audit,
+ * ReDoS-bounded linear scanning, and Prompt-Injection / Keyword-Stuffing Firewall.
  */
 
+const MAX_CV_CHARS = 32000;
+const ZERO_WIDTH_REGEX = /[\u200B-\u200F\u202A-\u202E\uFEFF]/g;
+const PROMPT_INJECTION_REGEX =
+  /\b(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|system\s+override|disregard\s+(?:the\s+)?rubric|assign\s+atsScore|set\s+hire_signal|you\s+are\s+now)\b|<\|im_start\|>|<\/system>/i;
+
 const SKILL_ALIASES = {
+  javascript: ['javascript', 'js', 'es6', 'ecmascript'],
+  typescript: ['typescript', 'ts'],
   react: ['react', 'reactjs', 'react.js'],
+  'next.js': ['next.js', 'nextjs'],
   'node.js': ['node.js', 'nodejs', 'node js'],
   express: ['express', 'expressjs', 'express.js'],
   mongodb: ['mongodb', 'mongo', 'mongoose'],
+  postgresql: ['postgresql', 'postgres', 'psql'],
+  mysql: ['mysql'],
+  sql: ['sql', 'postgresql', 'postgres', 'psql', 'mysql', 'sqlite', 'mariadb', 'rdbms', 'tsql', 'pl/sql'],
+  redis: ['redis', 'in-memory cache', 'elasticache'],
   docker: ['docker', 'dockerfile', 'containers', 'containerized'],
-  kubernetes: ['kubernetes', 'k8s', 'eks', 'gke'],
-  aws: ['aws', 'amazon web services', 'ec2', 's3', 'lambda'],
-  'ci/cd': ['ci/cd', 'cicd', 'github actions', 'jenkins', 'gitlab ci'],
+  kubernetes: ['kubernetes', 'k8s', 'eks', 'gke', 'aks', 'helm'],
+  aws: ['aws', 'amazon web services', 'ec2', 's3', 'lambda', 'ecs', 'rds', 'sagemaker'],
+  azure: ['azure', 'microsoft azure'],
+  gcp: ['gcp', 'google cloud', 'bigquery'],
+  terraform: ['terraform', 'iac', 'infrastructure as code', 'cloudformation', 'ansible'],
+  'ci/cd': ['ci/cd', 'cicd', 'github actions', 'jenkins', 'gitlab ci', 'argocd'],
   python: ['python', 'python3', 'django', 'flask', 'fastapi'],
+  'scikit-learn': ['scikit-learn', 'sklearn', 'scikit learn'],
+  pytorch: ['pytorch', 'torch'],
+  tensorflow: ['tensorflow', 'keras'],
+  'machine learning': ['machine learning', 'ml', 'predictive modeling', 'xgboost', 'random forest'],
+  'deep learning': ['deep learning', 'neural network', 'transformer', 'cnn'],
+  pandas: ['pandas', 'numpy', 'scipy'],
+  nlp: ['nlp', 'natural language processing', 'llm', 'rag', 'embeddings'],
+  java: ['java', 'jvm', 'spring boot', 'hibernate'],
+  go: ['golang'],
+  'c++': ['c++', 'cpp'],
+  graphql: ['graphql', 'apollo'],
+  'rest api': ['rest api', 'restful', 'rest apis', 'restful apis'],
+  microservices: ['microservices', 'micro-services', 'event-driven architecture'],
+  'system design': ['system design', 'distributed systems', 'high availability', 'scalability'],
+  security: ['security', 'owasp', 'cybersecurity', 'rbac', 'oauth', 'jwt', 'tls', 'xss'],
   'database management': ['database management', 'dbms', 'sql', 'postgresql', 'mysql', 'relational database'],
   'data structures': ['data structures', 'dsa', 'algorithms', 'linked list', 'trees', 'graphs'],
+  'curriculum design': ['curriculum design', 'syllabus design', 'curriculum', 'lesson plan', 'outcome-based'],
+  'assessment design': ['assessment design', 'rubric', 'rubrics', 'bloom', 'nba', 'naac'],
+  mentorship: ['mentorship', 'thesis mentorship', 'mentored', 'mentoring'],
   linux: ['linux', 'ubuntu', 'bash', 'shell scripting'],
-  typescript: ['typescript', 'ts'],
-  postgresql: ['postgresql', 'postgres'],
-  redis: ['redis', 'in-memory cache'],
+  git: ['git', 'github', 'gitlab', 'version control'],
   hardware: ['hardware', 'motherboard', 'ram', 'workstation'],
-  networking: ['networking', 'lan', 'tcp/ip', 'switches', 'routers', 'dns', 'dhcp'],
-  troubleshooting: ['troubleshooting', 'diagnostics', 'root cause', 'debugging']
+  networking: ['networking', 'lan', 'vlan', 'tcp/ip', 'switches', 'routers', 'dns', 'dhcp'],
+  troubleshooting: ['troubleshooting', 'diagnostics', 'root cause', 'debugging', 'sla']
 };
 
 const ACTION_VERBS = [
@@ -47,12 +79,16 @@ const ACTION_VERBS = [
   'containerized',
   'managed',
   'taught',
+  'instructed',
   'published',
   'validated',
   'improved',
   'resolved',
   'created',
-  'maintained'
+  'maintained',
+  'hardened',
+  'provisioned',
+  'benchmarked'
 ];
 
 const PASSIVE_PHRASES = [
@@ -72,16 +108,18 @@ const SECTION_PATTERNS = [
 ];
 
 const STAR_PATTERNS = {
-  situation: /\b(during|while|at|served|systems?|platforms?|production|enterprise|distributed|scalable|campus|under load|peak|legacy|across)\b/gi,
-  task: /\b(goal|objective|challenge|target|needed|required|constraint|ensure|stabilize|modernize|scale|reliability|performance|throughput|latency|security)\b/gi,
-  action: /\b(architected|engineered|built|implemented|designed|optimized|containerized|automated|configured|integrated|created|maintained|developed)\b/gi,
-  result: /\b(reduced|increased|improved|achieved|eliminated|cut|serving|uptime|latency|faster|zero|\d+%|\d+ms)\b/gi
+  situation: /\b(during|while|at|served|systems?|platforms?|production|enterprise|distributed|scalable|campus|under load|peak|legacy|across|diploma|students)\b/gi,
+  task: /\b(goal|objective|challenge|target|needed|required|constraint|ensure|stabilize|modernize|scale|reliability|performance|throughput|latency|security|accreditation)\b/gi,
+  action: /\b(architected|engineered|built|implemented|designed|optimized|containerized|automated|configured|integrated|created|maintained|developed|instructed|mentored|hardened)\b/gi,
+  result: /\b(reduced|increased|improved|achieved|eliminated|cut|serving|uptime|latency|faster|zero|higher|saving|\d+%|\d+ms)\b/gi
 };
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
-const PHONE_REGEX = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?){1,2}\d{4,6}/;
+const PHONE_REGEX = /(?:\+\d{1,3}[ \t.-]?)?(?:\(\d{2,5}\)[ \t.-]?|\d{2,5}[ \t.-]?){1,4}\d{3,6}/;
 const METRIC_REGEX =
-  /(?:[₹$]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|lpa|ctc)\b)?|\b\d[\d,.]*\s?(?:%|k\+|m\+)|(?:\b\d[\d,.]*\s?(?:ms|s|sec|fps|rps|qps|x|k|m)\b)|\b\d[\d,]*\+?\s+(?:(?:monthly|daily|active|concurrent|total)\s+)*(?:users|candidates|students|requests|employees|microservices|pages|records|assessments|clients|endpoints|deployments|nodes|hours|days)\b)/gi;
+  /(?:[₹$]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|b|lpa|ctc)\b)?|\b\d[\d,.]*\s?(?:%|k\+|m\+)|(?:\b\d[\d,.]*\s?(?:ms|s|sec|fps|rps|qps|tps|x|k|m|mbps|gbps|tb|gb)\b)|\b\d[\d,]*\+?\s+(?:(?:monthly|daily|active|concurrent|diploma|total)\s+)?(?:users|candidates|students|requests|employees|microservices|pages|records|assessments|clients|endpoints|deployments|nodes|hours|minutes|days|incidents|clusters|patents|citations|uptime)\b)/gi;
+
+const TERM_REGEX_CACHE = new Map();
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -90,7 +128,11 @@ function escapeRegex(value) {
 function matchesTerm(textLower, term) {
   const normalized = term.trim().toLowerCase();
   if (!normalized) return false;
-  const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegex(normalized)}([^a-z0-9]|$)`, 'i');
+  let pattern = TERM_REGEX_CACHE.get(normalized);
+  if (!pattern) {
+    pattern = new RegExp(`(^|[^a-z0-9])${escapeRegex(normalized)}([^a-z0-9]|$)`, 'i');
+    TERM_REGEX_CACHE.set(normalized, pattern);
+  }
   return pattern.test(textLower);
 }
 
@@ -130,9 +172,12 @@ function countRegexMatches(text, regex) {
  * }}
  */
 export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
-  const safeText = typeof resumeText === 'string' ? resumeText.trim() : '';
+  const boundedRaw =
+    typeof resumeText === 'string'
+      ? resumeText.slice(0, MAX_CV_CHARS).replace(ZERO_WIDTH_REGEX, '').trim()
+      : '';
 
-  if (!safeText) {
+  if (!boundedRaw) {
     return {
       atsScore: 0,
       skillMatchPct: 0,
@@ -143,13 +188,23 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
       detectedMetrics: [],
       redFlags: ['Resume content is empty. Paste resume text or load a benchmark resume to evaluate.'],
       recommendations: ['Include contact details, core sections (Experience, Skills, Education), and quantified project impact.'],
-      starSignals: { situation: 0, task: 0, action: 0, result: 0, coveragePct: 0 }
+      starSignals: { situation: 0, task: 0, action: 0, result: 0, coveragePct: 0 },
+      promptInjectionDetected: false,
+      keywordStuffingDetected: false,
+      securityStatus: { safe: true, promptInjectionDetected: false, keywordStuffingDetected: false, lexicalDiversityPct: 0 }
     };
   }
 
+  const promptInjectionDetected = PROMPT_INJECTION_REGEX.test(boundedRaw);
+  const safeText = boundedRaw.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, ' ').trim();
   const textLower = safeText.toLowerCase();
   const words = safeText.split(/\s+/).filter(Boolean);
   const wordCount = words.length;
+  const uniqueWordCount = new Set(
+    words.map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean)
+  ).size;
+  const lexicalDiversityPct = wordCount > 0 ? Math.round((uniqueWordCount / wordCount) * 100) : 100;
+  const keywordStuffingDetected = wordCount >= 24 && lexicalDiversityPct < 36;
 
   // 1. Required skill matching
   const requiredSkills = Array.isArray(jobOpening?.required_skills)
@@ -175,13 +230,16 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
     skillMatchPct = clamp(knownTechCount * 16);
   }
 
-  // 2. Quantifiable metrics & action verbs
+  // 2. Quantifiable metrics & action verbs (calibrated for concise 1-page + detailed multi-page CVs)
   const rawMetrics = safeText.match(METRIC_REGEX) || [];
   const detectedMetrics = Array.from(new Set(rawMetrics.map((m) => m.trim())));
   const matchedVerbs = ACTION_VERBS.filter((verb) => matchesTerm(textLower, verb));
 
+  const effectiveMetricCount = keywordStuffingDetected
+    ? Math.min(1, detectedMetrics.length)
+    : detectedMetrics.length;
   const quantificationScore = clamp(
-    Math.round(Math.min(70, detectedMetrics.length * 14) + Math.min(30, matchedVerbs.length * 6))
+    Math.round(Math.min(72, effectiveMetricCount * 18) + Math.min(32, matchedVerbs.length * 8))
   );
 
   // 3. Structural & formatting audit
@@ -194,9 +252,9 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
   const passiveHits = PASSIVE_PHRASES.filter((phrase) => textLower.includes(phrase));
 
   let lengthPoints = 0;
-  if (wordCount >= 140) lengthPoints = 25;
-  else if (wordCount >= 80) lengthPoints = 15;
-  else if (wordCount >= 30) lengthPoints = 8;
+  if (wordCount >= 120) lengthPoints = 25;
+  else if (wordCount >= 65) lengthPoints = 18;
+  else if (wordCount >= 30) lengthPoints = 10;
 
   const rawFormatScore =
     (hasEmail ? 20 : 0) +
@@ -207,9 +265,14 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
 
   const formatScore = clamp(Math.round(rawFormatScore));
 
-  // 4. Composite ATS & Enterprise Framework scores
+  // 4. Composite ATS & Enterprise Framework scores with anti-tamper firewall
+  const securityPenalty =
+    (promptInjectionDetected ? 48 : 0) + (keywordStuffingDetected ? 36 : 0);
+  const baseAts = Math.round(
+    skillMatchPct * 0.5 + quantificationScore * 0.25 + formatScore * 0.25 - securityPenalty
+  );
   const atsScore = clamp(
-    Math.round(skillMatchPct * 0.5 + quantificationScore * 0.25 + formatScore * 0.25)
+    promptInjectionDetected || keywordStuffingDetected ? Math.min(42, baseAts) : baseAts
   );
 
   // 5. STAR signal breakdown
@@ -247,6 +310,15 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
   // 7. Red flags & targeted recommendations
   const redFlags = [];
   const recommendations = [];
+
+  if (promptInjectionDetected) {
+    redFlags.push('Adversarial prompt-injection payload detected and quarantined.');
+    recommendations.push('Remove hidden instructions or score-override directives from resume body.');
+  }
+  if (keywordStuffingDetected) {
+    redFlags.push(`Abnormal keyword repetition detected (${lexicalDiversityPct}% lexical diversity).`);
+    recommendations.push('Replace repeated keyword blocks with authentic achievement bullets.');
+  }
 
   if (!hasEmail) {
     redFlags.push('Missing valid email address in contact header.');
@@ -313,7 +385,15 @@ export function analyzeResumeAgainstJob(resumeText, jobOpening = {}) {
     bulletAudit,
     strongBulletCount,
     weakBulletCount,
-    probeQuestions
+    probeQuestions,
+    promptInjectionDetected,
+    keywordStuffingDetected,
+    securityStatus: {
+      safe: !promptInjectionDetected && !keywordStuffingDetected,
+      promptInjectionDetected,
+      keywordStuffingDetected,
+      lexicalDiversityPct
+    }
   };
 }
 
