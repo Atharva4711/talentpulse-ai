@@ -15,9 +15,11 @@ const rateLimit = require('express-rate-limit');
 const dotenv = require('dotenv');
 const path = require('path');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const connectDB = require('./config/db');
+const trustedIn = (values) => mongoose.trusted({ $in: values });
 
 // Load environment variables before connecting DB
 dotenv.config({ path: path.join(__dirname, '.env') });
@@ -748,7 +750,7 @@ app.post('/api/candidates/bulk', authenticateToken, requireRole('hr_recruiter', 
     if (items.length === 0) return res.status(400).json({ error: 'candidates array must not be empty' });
 
     const openingIds = [...new Set(items.map((i) => trimString(i.opening_id)).filter(Boolean))];
-    const openings = await JobOpening.find({ opening_id: { $in: openingIds } });
+    const openings = await JobOpening.find({ opening_id: trustedIn(openingIds) });
     const openingMap = new Map(openings.map((o) => [o.opening_id, o]));
 
     const scoredItems = [];
@@ -954,7 +956,7 @@ app.get('/api/evaluations', authenticateToken, async (req, res) => {
         tenant_id: req.user.tenant_id,
         email: String(req.user.email).toLowerCase()
       }).select('candidate_id');
-      filter.candidate_id = { $in: ownCands.map((c) => c.candidate_id) };
+      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
     }
 
     const evaluations = await Evaluation.find(filter).sort({ createdAt: -1 });
@@ -1108,7 +1110,7 @@ app.get('/api/letters', authenticateToken, async (req, res) => {
         tenant_id: req.user.tenant_id,
         email: String(req.user.email).toLowerCase()
       }).select('candidate_id');
-      filter.candidate_id = { $in: ownCands.map((c) => c.candidate_id) };
+      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
     }
 
     const letters = await OfficialLetter.find(filter).sort({ createdAt: -1 });
@@ -1224,7 +1226,7 @@ app.get('/api/assessments', authenticateToken, async (req, res) => {
         tenant_id: req.user.tenant_id,
         email: String(req.user.email).toLowerCase()
       }).select('candidate_id');
-      filter.candidate_id = { $in: ownCands.map((c) => c.candidate_id) };
+      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
     }
 
     const submissions = await AssessmentSubmission.find(filter).sort({ createdAt: -1 });
@@ -1267,7 +1269,7 @@ app.get('/api/sessions', authenticateToken, async (req, res) => {
         tenant_id: req.user.tenant_id,
         email: String(req.user.email).toLowerCase()
       }).select('candidate_id');
-      filter.candidate_id = { $in: ownCands.map((c) => c.candidate_id) };
+      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
     }
 
     const sessions = await InterviewSession.find(filter).sort({ createdAt: -1 });
@@ -1321,11 +1323,11 @@ app.get('/api/notifications', authenticateToken, async (req, res) => {
     if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant access blocked (RLS)' });
 
     const filter = {};
-    if (scope.tenant) filter.tenant_id = { $in: [scope.tenant, 'all'] };
+    if (scope.tenant) filter.tenant_id = trustedIn([scope.tenant, 'all']);
     if (req.user.role === 'candidate') {
-      filter.target_role = { $in: ['candidate', 'all'] };
+      filter.target_role = trustedIn(['candidate', 'all']);
     } else if (req.query.target_role && req.query.target_role !== 'all') {
-      filter.target_role = { $in: [trimString(req.query.target_role), 'all'] };
+      filter.target_role = trustedIn([trimString(req.query.target_role), 'all']);
     }
     if (req.query.unread_only === 'true') filter.is_read = false;
 
@@ -1360,7 +1362,7 @@ app.post('/api/notifications/mark-all-read', authenticateToken, async (req, res)
     const scope = await resolveTenantScope(req, req.body?.tenant_id);
     if (!scope.allowed) return res.status(403).json({ error: 'Forbidden' });
 
-    const filter = scope.tenant ? { tenant_id: { $in: [scope.tenant, 'all'] } } : {};
+    const filter = scope.tenant ? { tenant_id: trustedIn([scope.tenant, 'all']) } : {};
     const result = await Notification.updateMany({ ...filter, is_read: false }, { is_read: true });
     res.json({ success: true, modified: result.modifiedCount });
   } catch (err) {
@@ -1373,7 +1375,7 @@ app.get('/api/audit-logs', authenticateToken, requireRole('hr_recruiter', 'admin
     const scope = await resolveTenantScope(req, req.query.tenant_id);
     if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant audit access blocked (RLS)' });
 
-    const filter = scope.tenant ? { tenant_id: { $in: [scope.tenant, 'all'] } } : {};
+    const filter = scope.tenant ? { tenant_id: trustedIn([scope.tenant, 'all']) } : {};
     const logs = await AuditLog.find(filter).sort({ createdAt: -1 }).limit(100);
     res.json({ success: true, count: logs.length, data: logs });
   } catch (err) {
@@ -1444,7 +1446,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
       AssessmentSubmission.countDocuments(filter),
       InterviewSession.countDocuments(filter),
       Notification.countDocuments({
-        ...(tenantId ? { tenant_id: { $in: [tenantId, 'all'] } } : {}),
+        ...(tenantId ? { tenant_id: trustedIn([tenantId, 'all']) } : {}),
         is_read: false
       })
     ]);

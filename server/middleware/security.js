@@ -257,7 +257,9 @@ function validateUploadMagicBytes({ bufferBase64, fileName = '', mimeType = '' }
     return { valid: true, detectedType: 'docx', byteLength: buf.length };
   }
 
-  if (['txt', 'md', 'markdown'].includes(ext) || String(mimeType).startsWith('text/')) {
+  const isAllowedTextExt = ['txt', 'md', 'markdown', 'csv'].includes(ext);
+  const isSafeTextMime = ['text/plain', 'text/markdown', 'text/csv'].includes(String(mimeType).toLowerCase());
+  if (isAllowedTextExt || (!ext && isSafeTextMime)) {
     if (buf.includes(0x00)) {
       return { valid: false, reason: 'Binary NUL bytes detected inside plain-text upload' };
     }
