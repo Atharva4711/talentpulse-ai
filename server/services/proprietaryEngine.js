@@ -208,11 +208,22 @@ function analyzeResumeServer(resumeText = '', jobOpening = {}) {
 
 /**
  * Authoritative server-side verification for interview evaluations ("Never trust the frontend").
+ * Supports both 3-pillar turn evaluations and 5-pillar multimodal studio evaluations
+ * (matching computeMultimodalComposite 1:1 to eliminate client/server drift).
  */
 function verifyEvaluationScoresServer(body = {}) {
   const technical = clamp(Number(body.technical_score) || 0);
   const communication = clamp(Number(body.communication_score) || 0);
   const problemSolving = clamp(Number(body.problem_solving_score) || 0);
+  const hasMultimodal =
+    body.confidence_score !== undefined &&
+    body.confidence_score !== null &&
+    body.gesture_score !== undefined &&
+    body.gesture_score !== null &&
+    Number.isFinite(Number(body.confidence_score)) &&
+    Number.isFinite(Number(body.gesture_score));
+  const confidence = hasMultimodal ? clamp(Number(body.confidence_score)) : undefined;
+  const gesture = hasMultimodal ? clamp(Number(body.gesture_score)) : undefined;
   const flags = body.proctoring_flags || {};
 
   const tabSwitches = Number(flags.tab_switches) || 0;
@@ -231,7 +242,18 @@ function verifyEvaluationScoresServer(body = {}) {
   const injectionInTranscript = qEvals.some((qe) => PROMPT_INJECTION_REGEX.test(String(qe?.answer || '')));
 
   const proctorPenalty = Math.min(24, totalFlags * 3);
-  const rawComposite = Number((technical * 0.4 + communication * 0.3 + problemSolving * 0.3 - proctorPenalty).toFixed(1));
+  const rawComposite = hasMultimodal
+    ? Number(
+        (
+          technical * 0.35 +
+          problemSolving * 0.25 +
+          communication * 0.2 +
+          confidence * 0.1 +
+          gesture * 0.1 -
+          proctorPenalty
+        ).toFixed(1)
+      )
+    : Number((technical * 0.4 + communication * 0.3 + problemSolving * 0.3 - proctorPenalty).toFixed(1));
   const compositeScore = clamp(injectionInTranscript ? Math.min(35, rawComposite) : rawComposite);
   const cutoffQualified = compositeScore >= 85 && integrityScore >= 80 && !injectionInTranscript;
 
@@ -239,6 +261,7 @@ function verifyEvaluationScoresServer(body = {}) {
     technical_score: technical,
     communication_score: communication,
     problem_solving_score: problemSolving,
+    ...(hasMultimodal ? { confidence_score: confidence, gesture_score: gesture } : {}),
     integrity_score: integrityScore,
     composite_score: compositeScore,
     cutoff_qualified: cutoffQualified,
