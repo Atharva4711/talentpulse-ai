@@ -313,20 +313,58 @@ function sanitizeBlueprintForCandidate(opening) {
   };
 }
 
+const CONCEPT_SYNONYMS = {
+  normalization: ['normalize', 'normalized', 'normalizing', '1nf', '2nf', '3nf', 'bcnf'],
+  index: ['indexes', 'indexed', 'indexing', 'b-tree', 'btree', 'composite index'],
+  query: ['queries', 'queried', 'querying', 'sql'],
+  cache: ['caching', 'cached', 'caches', 'redis'],
+  latency: ['latencies', 'p99', 'response time'],
+  outcome: ['outcomes', 'outcome-based', 'obe'],
+  mentoring: ['mentor', 'mentored', 'mentorship'],
+  rubric: ['rubrics'],
+  laboratory: ['lab', 'labs', 'laboratories'],
+  process: ['processes', 'processing'],
+  container: ['containers', 'containerized', 'docker'],
+  validation: ['validate', 'validated', 'validating'],
+  isolation: ['isolate', 'isolated', 'isolating'],
+  rollback: ['rollbacks', 'rolled back']
+};
+
+function matchesInflectedToken(answerLower, term) {
+  if (!term) return false;
+  if (matchesTerm(answerLower, term)) return true;
+
+  const syns = CONCEPT_SYNONYMS[term];
+  if (syns && syns.some((s) => matchesTerm(answerLower, s))) return true;
+
+  const aliases = SKILL_ALIASES[term];
+  if (aliases && aliases.some((alias) => matchesTerm(answerLower, alias))) return true;
+
+  if (/^[a-z]{5,}$/.test(term)) {
+    const stem = term.replace(/(?:ization|ation|tion|ment|ness|ing|ies|ied|ed|es|er|s|y|al)$/, '');
+    if (stem.length >= 4) {
+      let pat = TERM_REGEX_CACHE.get(`stem:${stem}`);
+      if (!pat) {
+        pat = new RegExp(`(^|[^a-z0-9])${escapeRegex(stem)}[a-z]{0,6}([^a-z0-9]|$)`, 'i');
+        TERM_REGEX_CACHE.set(`stem:${stem}`, pat);
+      }
+      return pat.test(answerLower);
+    }
+  }
+  return false;
+}
+
 function conceptMatchesAnswer(answerLower, concept) {
   const clean = String(concept || '').trim().toLowerCase();
   if (!clean) return false;
-  if (matchesTerm(answerLower, clean)) return true;
-
-  const aliases = SKILL_ALIASES[clean];
-  if (aliases && aliases.some((alias) => matchesTerm(answerLower, alias))) return true;
+  if (matchesInflectedToken(answerLower, clean)) return true;
 
   const tokens = clean
     .replace(/[^a-z0-9/+\s-]/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 3 && !CONCEPT_STOPWORDS.has(t));
   if (tokens.length >= 2) {
-    const matchedTokens = tokens.filter((t) => matchesTerm(answerLower, t)).length;
+    const matchedTokens = tokens.filter((t) => matchesInflectedToken(answerLower, t)).length;
     return matchedTokens / tokens.length >= 0.65;
   }
   return false;
@@ -364,16 +402,18 @@ function evaluateBaselineMatchServer(answerText = '', baselineItem = null, stric
 
   let modelOverlapPct = conceptCoveragePct;
   if (modelTokens.length > 0) {
-    const overlapHits = modelTokens.filter((tok) => matchesTerm(answerLower, tok)).length;
-    modelOverlapPct = Math.min(100, Math.round((overlapHits / Math.max(3, Math.ceil(modelTokens.length * 0.45))) * 100));
+    const overlapHits = modelTokens.filter((tok) => matchesInflectedToken(answerLower, tok)).length;
+    const denom = Math.max(2, Math.min(6, Math.ceil(modelTokens.length * 0.35)));
+    modelOverlapPct = Math.min(100, Math.round((overlapHits / denom) * 100));
   }
 
-  const pitfallHits = pitfalls.filter((pf) => conceptMatchesAnswer(answerLower, pf));
-  const pitfallPenalty = Math.min(24, pitfallHits.length * 10);
+  const pitfallHits = pitfalls.filter((pf) => answerLower.includes(String(pf).toLowerCase()));
+  const pitfallPenalty = Math.min(36, pitfallHits.length * 16);
   const strictnessShift = strictness === 'strict' ? -4 : strictness === 'lenient' ? 3 : 0;
+  const blendedRaw = Math.max(conceptCoveragePct * 0.72 + modelOverlapPct * 0.28, conceptCoveragePct * 0.85);
 
   const coveragePct = clamp(
-    Math.round(conceptCoveragePct * 0.7 + modelOverlapPct * 0.3 - pitfallPenalty + strictnessShift)
+    Math.round(blendedRaw - pitfallPenalty + strictnessShift)
   );
 
   return {
