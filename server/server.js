@@ -65,9 +65,7 @@ const InterviewSession = require('./models/InterviewSession');
 const Notification = require('./models/Notification');
 const AuditLog = require('./models/AuditLog');
 
-// -------------------------------------------------------------
 // SECURITY MIDDLEWARE STACK
-// -------------------------------------------------------------
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
@@ -251,9 +249,7 @@ const sendSafeError = (res, statusCode, err, fallbackMsg = 'Operation failed') =
   return res.status(statusCode).json({ error: err?.message || fallbackMsg });
 };
 
-// -------------------------------------------------------------
 // 1. PUBLIC HEALTH, SECURITY METADATA & ANTI-BOT CHALLENGE
-// -------------------------------------------------------------
 app.get('/api/health', (req, res) => {
   const mongoose = require('mongoose');
   const stateMap = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
@@ -344,9 +340,7 @@ app.post('/api/webhooks/assessment-event', verifyWebhookMiddleware, async (req, 
   res.json({ success: true, verified: true, received_at: new Date().toISOString() });
 });
 
-// -------------------------------------------------------------
 // 2. AUTHENTICATION ROUTES (Bcrypt + Signed JWT + Anti-Escalation)
-// -------------------------------------------------------------
 app.post('/api/auth/register', authLimiter, async (req, res) => {
   try {
     const {
@@ -507,9 +501,7 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
   res.json({ success: true, user: req.user });
 });
 
-// -------------------------------------------------------------
 // 3. PUBLIC CANDIDATE SELF-APPLY & UPLOAD MAGIC-BYTE CHECK
-// -------------------------------------------------------------
 app.post('/api/resumes/validate-upload', authenticateToken, async (req, res) => {
   const { bufferBase64, fileName, mimeType } = req.body || {};
   const check = validateUploadMagicBytes({ bufferBase64, fileName, mimeType });
@@ -580,9 +572,7 @@ app.post('/api/candidates/apply', publicFormLimiter, async (req, res) => {
   }
 });
 
-// -------------------------------------------------------------
 // 4. PROTECTED JOB OPENINGS ROUTES (Auth + RBAC + RLS)
-// -------------------------------------------------------------
 app.get('/api/openings', authenticateToken, async (req, res) => {
   try {
     const scope = await resolveTenantScope(req, req.query.tenant_id);
@@ -708,9 +698,7 @@ app.patch('/api/openings/:id/blueprint', authenticateToken, requireRole('hr_recr
   }
 });
 
-// -------------------------------------------------------------
 // 5. PROTECTED CANDIDATES & SERVER-SIDE SCORING ROUTES (RLS + Anti-IDOR)
-// -------------------------------------------------------------
 app.get('/api/candidates', authenticateToken, async (req, res) => {
   try {
     const scope = await resolveTenantScope(req, req.query.tenant_id);
@@ -760,10 +748,10 @@ app.post('/api/candidates', authenticateToken, async (req, res) => {
     }
 
     const ts = nextUniqueTimestamp();
-    const resolvedEmail =
-      req.user.role === 'candidate'
-        ? String(req.user.email).toLowerCase()
-        : trimString(req.body?.email).toLowerCase();
+    const isCandidateActor = req.user.role === 'candidate';
+    const resolvedEmail = isCandidateActor
+      ? String(req.user.email).toLowerCase()
+      : trimString(req.body?.email).toLowerCase();
 
     const payload = {
       ...stripImmutableFields(req.body, ['status', 'candidate_id', 'interview_token']),
@@ -771,11 +759,11 @@ app.post('/api/candidates', authenticateToken, async (req, res) => {
       email: resolvedEmail,
       candidate_id: trimString(req.body?.candidate_id) || `CAND-${ts.slice(-5)}`,
       interview_token: trimString(req.body?.interview_token) || `TP-${ts.slice(-4)}`,
-      ats_score: serverEval ? serverEval.atsScore : Math.min(100, Math.max(0, claimedAts)),
-      hire_signal: serverEval ? serverEval.hireSignal : (req.body?.hire_signal || 'Hire'),
-      extracted_skills: serverEval ? serverEval.matchedSkills : (req.body?.extracted_skills || []),
-      framework_scores: serverEval ? serverEval.frameworkScores : req.body?.framework_scores,
-      status: req.user.role === 'candidate' ? 'applied' : (trimString(req.body?.status) || 'applied')
+      ats_score: serverEval ? serverEval.atsScore : (isCandidateActor ? 0 : Math.min(100, Math.max(0, claimedAts))),
+      hire_signal: serverEval ? serverEval.hireSignal : (isCandidateActor ? 'Lean No' : (req.body?.hire_signal || 'Hire')),
+      extracted_skills: serverEval ? serverEval.matchedSkills : (isCandidateActor ? [] : (req.body?.extracted_skills || [])),
+      framework_scores: serverEval ? serverEval.frameworkScores : (isCandidateActor ? undefined : req.body?.framework_scores),
+      status: isCandidateActor ? 'applied' : (trimString(req.body?.status) || 'applied')
     };
 
     const candidate = await Candidate.create(payload);
@@ -988,9 +976,7 @@ app.patch('/api/candidates/:id/status', authenticateToken, requireRole('hr_recru
   }
 });
 
-// -------------------------------------------------------------
 // 6. PROTECTED EVALUATIONS & CRYPTOGRAPHICALLY SEALED LETTERS
-// -------------------------------------------------------------
 app.get('/api/evaluations', authenticateToken, async (req, res) => {
   try {
     const scope = await resolveTenantScope(req, req.query.tenant_id);
@@ -1042,7 +1028,10 @@ app.post('/api/evaluations/score-turn', authenticateToken, async (req, res) => {
     let candidateDoc = null;
     if (candidateId) {
       candidateDoc = await Candidate.findOne({ candidate_id: candidateId });
-      if (candidateDoc && !(await enforceCandidateAccess(req, candidateDoc))) {
+      if (!candidateDoc) {
+        return res.status(404).json({ error: 'Candidate not found' });
+      }
+      if (!(await enforceCandidateAccess(req, candidateDoc))) {
         return res.status(403).json({ error: 'Forbidden: cross-tenant or IDOR turn access blocked' });
       }
     }
@@ -1297,9 +1286,7 @@ app.post('/api/letters', authenticateToken, requireRole('hr_recruiter', 'admin')
   }
 });
 
-// -------------------------------------------------------------
 // 7. PROTECTED ASSESSMENTS, SESSIONS, NOTIFICATIONS & AUDIT LOGS
-// -------------------------------------------------------------
 app.get('/api/assessments', authenticateToken, async (req, res) => {
   try {
     const scope = await resolveTenantScope(req, req.query.tenant_id);
@@ -1326,13 +1313,17 @@ app.get('/api/assessments', authenticateToken, async (req, res) => {
 
 app.post('/api/assessments', authenticateToken, async (req, res) => {
   try {
-    const candidate = await Candidate.findOne({ candidate_id: trimString(req.body?.candidate_id) });
-    if (candidate && !(await enforceCandidateAccess(req, candidate))) {
+    const candidateId = trimString(req.body?.candidate_id);
+    if (!candidateId) return res.status(400).json({ error: 'candidate_id is required' });
+    const candidate = await Candidate.findOne({ candidate_id: candidateId });
+    if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
+    if (!(await enforceCandidateAccess(req, candidate))) {
       return res.status(403).json({ error: 'Forbidden' });
     }
     const payload = {
       ...stripImmutableFields(req.body),
-      tenant_id: candidate?.tenant_id || req.user.tenant_id,
+      candidate_id: candidate.candidate_id,
+      tenant_id: candidate.tenant_id,
       submission_id: trimString(req.body?.submission_id) || `SUB-${nextUniqueTimestamp().slice(-6)}`
     };
     const submission = await AssessmentSubmission.create(payload);
@@ -1369,13 +1360,17 @@ app.get('/api/sessions', authenticateToken, async (req, res) => {
 
 app.post('/api/sessions', authenticateToken, async (req, res) => {
   try {
-    const candidate = await Candidate.findOne({ candidate_id: trimString(req.body?.candidate_id) });
-    if (candidate && !(await enforceCandidateAccess(req, candidate))) {
+    const candidateId = trimString(req.body?.candidate_id);
+    if (!candidateId) return res.status(400).json({ error: 'candidate_id is required' });
+    const candidate = await Candidate.findOne({ candidate_id: candidateId });
+    if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
+    if (!(await enforceCandidateAccess(req, candidate))) {
       return res.status(403).json({ error: 'Forbidden' });
     }
     const payload = {
       ...stripImmutableFields(req.body),
-      tenant_id: candidate?.tenant_id || req.user.tenant_id,
+      candidate_id: candidate.candidate_id,
+      tenant_id: candidate.tenant_id,
       session_id: trimString(req.body?.session_id) || `SES-${nextUniqueTimestamp().slice(-6)}`
     };
     const session = await InterviewSession.create(payload);
@@ -1390,10 +1385,12 @@ app.patch('/api/sessions/:id', authenticateToken, async (req, res) => {
     const existing = await InterviewSession.findOne({ session_id: trimString(req.params.id) });
     if (!existing) return res.status(404).json({ error: 'Interview session not found' });
 
-    const scope = await resolveTenantScope(req, existing.tenant_id);
-    if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant access blocked (RLS)' });
+    const candidate = await Candidate.findOne({ candidate_id: existing.candidate_id });
+    if (!candidate || !(await enforceCandidateAccess(req, candidate))) {
+      return res.status(403).json({ error: 'Cross-tenant or horizontal session access blocked' });
+    }
 
-    const updates = stripImmutableFields(req.body, ['session_id', 'tenant_id']);
+    const updates = stripImmutableFields(req.body, ['session_id', 'tenant_id', 'candidate_id']);
     const session = await InterviewSession.findOneAndUpdate(
       { session_id: existing.session_id },
       updates,
@@ -1471,9 +1468,7 @@ app.get('/api/audit-logs', authenticateToken, requireRole('hr_recruiter', 'admin
   }
 });
 
-// -------------------------------------------------------------
 // 8. PROTECTED DASHBOARD SUMMARY & GLOBAL ERROR SHIELD
-// -------------------------------------------------------------
 app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
   try {
     const scope = await resolveTenantScope(req, req.query.tenant_id);
@@ -1632,5 +1627,5 @@ app.use((err, _req, res, _next) => {
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log(`🚀 [Server] TalentPulse AI Hardened MERN Server running on port ${PORT} (${IS_PROD ? 'production' : 'development'})`);
+  console.log(`[Server] TalentPulse API listening on port ${PORT} (${IS_PROD ? 'production' : 'development'})`);
 });

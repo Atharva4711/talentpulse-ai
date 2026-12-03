@@ -7,6 +7,23 @@
 const crypto = require('crypto');
 
 const EPHEMERAL_FALLBACK = crypto.randomBytes(32).toString('hex');
+const usedChallengeNonces = new Map();
+
+function pruneUsedNonces(nowMs) {
+  if (usedChallengeNonces.size === 0) return;
+  for (const [nonce, exp] of usedChallengeNonces.entries()) {
+    if (exp <= nowMs) usedChallengeNonces.delete(nonce);
+  }
+  if (usedChallengeNonces.size > 5000) {
+    const excess = usedChallengeNonces.size - 4000;
+    let removed = 0;
+    for (const key of usedChallengeNonces.keys()) {
+      usedChallengeNonces.delete(key);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
+}
 
 const getJwtSecret = () => process.env.JWT_SECRET || EPHEMERAL_FALLBACK;
 const getSealSecret = () => process.env.SEAL_SECRET || process.env.JWT_SECRET || EPHEMERAL_FALLBACK;
@@ -157,12 +174,18 @@ function verifyHumanChallenge({ challengeToken, challengeAnswer, honeypot = '' }
   }
   try {
     const decoded = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
-    if (!decoded.exp || Date.now() > decoded.exp) {
+    const nowMs = Date.now();
+    pruneUsedNonces(nowMs);
+    if (!decoded.exp || nowMs > decoded.exp) {
       return { ok: false, reason: 'Human verification challenge expired — refresh and retry' };
+    }
+    if (!decoded.nonce || usedChallengeNonces.has(decoded.nonce)) {
+      return { ok: false, reason: 'Human verification challenge already used — request a fresh challenge' };
     }
     if (answer !== String(decoded.expected)) {
       return { ok: false, reason: 'Incorrect verification answer' };
     }
+    usedChallengeNonces.set(decoded.nonce, decoded.exp);
     return { ok: true };
   } catch {
     return { ok: false, reason: 'Corrupted challenge token' };

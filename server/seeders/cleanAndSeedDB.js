@@ -25,22 +25,20 @@ const { signOfficialLetterPayload } = require('../services/cryptoSeal');
 
 const MONGO_URI = process.env.MONGODB_URI;
 if (!MONGO_URI) {
-  console.error('❌ [Seeder Error] MONGODB_URI is not set in server/.env.');
+  console.error('[Seeder] MONGODB_URI is missing in environment configuration.');
   process.exit(1);
 }
 
 const cleanAndSeed = async () => {
   try {
-    console.log('================================================================');
-    console.log('🚀 TalentPulse AI — Connecting to MongoDB Atlas Cloud Cluster...');
-    console.log('================================================================');
+    console.log('[Seeder] Connecting to MongoDB Atlas cluster...');
 
     await mongoose.connect(MONGO_URI, {
       serverSelectionTimeoutMS: 8000
     });
 
-    console.log(`✅ Connected to Database: '${mongoose.connection.name}' on Atlas Cluster0`);
-    console.log('\n🧹 [Step 1] Cleaning old collections and resetting indexes...');
+    console.log(`Connected to Database: '${mongoose.connection.name}' on Atlas Cluster0`);
+    console.log('[Seeder] Clearing existing collections...');
 
     // Drop previous collections cleanly if they exist
     await User.deleteMany({});
@@ -52,12 +50,9 @@ const cleanAndSeed = async () => {
     await InterviewSession.deleteMany({});
     await Notification.deleteMany({});
     await AuditLog.deleteMany({});
-    console.log('✅ Collections purged of messy test data.');
-
-    // -------------------------------------------------------------
+    console.log('[Seeder] Existing collections cleared.');
     // 1. SEED USERS (Authentication & Role-Based Access with Bcrypt Hashing)
-    // -------------------------------------------------------------
-    console.log('\n👥 [Step 2] Seeding Users with Bcrypt Password Hashing & RBAC...');
+    console.log('[Seeder] Seeding users...');
     const rawUsers = [
       {
         user_id: 'USR-CAND-01',
@@ -114,12 +109,9 @@ const cleanAndSeed = async () => {
     );
 
     await User.insertMany(users);
-    console.log(`✅ Seeded ${users.length} Users (Candidates, College HR, Corporate HR, System Admin).`);
-
-    // -------------------------------------------------------------
+    console.log(`Seeded ${users.length} Users (Candidates, College HR, Corporate HR, System Admin).`);
     // 2. SEED JOB OPENINGS
-    // -------------------------------------------------------------
-    console.log('\n💼 [Step 3] Seeding Job Openings for College & Corporate Tenants...');
+    console.log('[Seeder] Seeding job openings...');
     const openings = [
       {
         opening_id: 'JOB-POLY-01',
@@ -377,12 +369,9 @@ const cleanAndSeed = async () => {
     ];
 
     await JobOpening.insertMany(openings);
-    console.log(`✅ Seeded ${openings.length} Job Openings.`);
-
-    // -------------------------------------------------------------
+    console.log(`Seeded ${openings.length} Job Openings.`);
     // 3. SEED CANDIDATES & APPLICATIONS
-    // -------------------------------------------------------------
-    console.log('\n📝 [Step 4] Seeding Candidate Applications & ATS Match Scores...');
+    console.log('[Seeder] Seeding candidates...');
     const candidates = [
       {
         candidate_id: 'CAND-8921',
@@ -453,12 +442,9 @@ const cleanAndSeed = async () => {
     ];
 
     await Candidate.insertMany(candidates);
-    console.log(`✅ Seeded ${candidates.length} Ingested Candidate Profiles.`);
-
-    // -------------------------------------------------------------
+    console.log(`Seeded ${candidates.length} Ingested Candidate Profiles.`);
     // 4. SEED INTERVIEW EVALUATIONS (STAR Rubrics)
-    // -------------------------------------------------------------
-    console.log('\n📊 [Step 5] Seeding Interview Evaluations & AI Telemetry...');
+    console.log('[Seeder] Seeding evaluations...');
     const evaluations = [
       {
         evaluation_id: 'EVAL-301',
@@ -580,12 +566,9 @@ const cleanAndSeed = async () => {
     ];
 
     await Evaluation.insertMany(evaluations);
-    console.log(`✅ Seeded ${evaluations.length} STAR Interview Evaluations.`);
-
-    // -------------------------------------------------------------
+    console.log(`Seeded ${evaluations.length} STAR Interview Evaluations.`);
     // 5. SEED OFFICIAL LETTERS
-    // -------------------------------------------------------------
-    console.log('\n📜 [Step 6] Seeding Sealed Official Letters...');
+    console.log('[Seeder] Seeding official letters...');
     const letters = [
       {
         letter_id: 'LTR-POLY-2026-001',
@@ -621,12 +604,9 @@ const cleanAndSeed = async () => {
     }));
 
     await OfficialLetter.insertMany(signedLetters);
-    console.log(`✅ Seeded ${signedLetters.length} Cryptographically Sealed Documents.`);
-
-    // -------------------------------------------------------------
+    console.log(`Seeded ${signedLetters.length} Cryptographically Sealed Documents.`);
     // 6. SEED ASSESSMENT SUBMISSIONS, INTERVIEW SESSIONS & NOTIFICATIONS
-    // -------------------------------------------------------------
-    console.log('\n💻 [Step 7] Seeding Coding Assessments, Interview Sessions & Notifications...');
+    console.log('[Seeder] Seeding assessments, sessions, and notifications...');
     const submissions = [
       {
         submission_id: 'SUB-101',
@@ -748,14 +728,11 @@ const cleanAndSeed = async () => {
       severity: 'info',
       details: { users_hashed: users.length, sealed_letters: signedLetters.length }
     });
-    console.log(`✅ Seeded ${submissions.length} Assessments, ${sessions.length} Interview Sessions, ${notifications.length} Notifications, and Audit Log.`);
-
-    console.log('\n================================================================');
-    console.log('🎉 [COMPLETE] MongoDB Atlas `talentpulse_db` is Clean & Production-Ready!');
-    console.log('================================================================');
+    console.log(`Seeded ${submissions.length} Assessments, ${sessions.length} Interview Sessions, ${notifications.length} Notifications, and Audit Log.`);
+    console.log('[COMPLETE] MongoDB Atlas `talentpulse_db` is Clean & Production-Ready!');
     process.exit(0);
   } catch (error) {
-    console.error('❌ [Error during seeding]:', error);
+    console.error('[Seeder Error]', error);
     process.exit(1);
   }
 };
