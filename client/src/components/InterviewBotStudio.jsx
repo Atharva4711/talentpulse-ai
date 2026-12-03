@@ -171,7 +171,7 @@ export function InterviewBotStudio({
       }
     }
     const lastAnswer = [...turnEvals].reverse()[0]?.answer || ''
-    const asked = chatLog.filter((m) => m.speaker === 'ai').map((m) => m.text)
+    const asked = turnEvals.map((t) => t.question)
     return selectAdaptiveQuestionMeta({
       stage,
       job: selectedJob,
@@ -179,7 +179,7 @@ export function InterviewBotStudio({
       history: asked,
       missedConcepts: accumulatedMissed,
     })
-  }, [customPrompt, stage, activeStageMeta.label, activeBlueprint.difficulty_level, selectedJob, turnEvals, chatLog, accumulatedMissed])
+  }, [customPrompt, stage, activeStageMeta.label, activeBlueprint.difficulty_level, selectedJob, turnEvals, accumulatedMissed])
 
   const currentQuestion = currentQuestionMeta.question
 

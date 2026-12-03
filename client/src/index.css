@@ -1628,6 +1628,8 @@ body {
   border-bottom: 1px solid var(--border-light);
   background: var(--bg-muted);
   overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
 }
 
 .modal-tab-btn {
