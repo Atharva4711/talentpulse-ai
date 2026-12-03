@@ -899,9 +899,7 @@ export function InterviewBotStudio({
         ? 'Listening via Microphone...'
         : 'AI HR Ready — Speak or Type Response'
 
-  // =========================================================================
-  // PRE-CALL LOBBY (Dashboard View) vs TALENTPULSE IMMERSIVE VOICE STAGE
-  // =========================================================================
+  // Render pre-call lobby or active interview stage
   return (
     <>
       {!inStudio && (

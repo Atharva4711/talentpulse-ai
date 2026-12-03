@@ -1,6 +1,6 @@
 /**
- * TalentPulse AI — Proprietary Neural-Symbolic Interview Engine & Adaptive Question Gateway
- * Implements local low-latency deterministic STAR + domain evaluation with anti-manipulation firewall.
+ * Interview evaluation and adaptive question selector.
+ * Scores responses using local STAR structure, vocabulary depth, and role baseline alignment.
  */
 
 import { INTERVIEW_PROMPTS } from '../data/fallbackData.js';
@@ -929,8 +929,7 @@ function matchesConceptTerm(answerLower, rawTerm) {
 }
 
 /**
- * Evaluates a candidate's interview response using TalentPulse Proprietary Neural-Symbolic Engine.
- * Zero external key dependencies or unverified API calls. Never throws.
+ * Evaluates a candidate response locally against STAR structure, vocabulary depth, and baseline concepts.
  */
 export async function evaluateInterviewResponse(params = {}) {
   const safeParams = params && typeof params === 'object' ? params : {};
