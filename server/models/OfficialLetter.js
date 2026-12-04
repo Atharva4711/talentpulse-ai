@@ -52,9 +52,24 @@ const OfficialLetterSchema = new mongoose.Schema({
   issued_by: {
     type: String,
     default: 'Principal / HR Talent Operations'
+  },
+  seal_hash: {
+    type: String,
+    default: ''
+  },
+  seal_signature: {
+    type: String,
+    default: ''
+  },
+  seal_algorithm: {
+    type: String,
+    default: 'HMAC-SHA256-TPv1'
   }
 }, {
   timestamps: true
 });
+
+OfficialLetterSchema.index({ tenant_id: 1, letter_type: 1, createdAt: -1 });
+OfficialLetterSchema.index({ candidate_id: 1, createdAt: -1 });
 
 module.exports = mongoose.model('OfficialLetter', OfficialLetterSchema);
