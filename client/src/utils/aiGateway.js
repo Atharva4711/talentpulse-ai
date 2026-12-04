@@ -103,7 +103,24 @@ const TECHNICAL_VOCAB = [
   'nba',
   'naac',
   'mentoring',
-  'viva'
+  'viva',
+  'kernel',
+  'semaphore',
+  'mutex',
+  'virtual memory',
+  'paging',
+  'systemd',
+  'bios',
+  'post',
+  'motherboard',
+  'diagnostics',
+  'subnet',
+  'dhcp',
+  'vlan',
+  'owasp',
+  'csp',
+  'csrf',
+  'idempotency'
 ];
 
 const REASONING_TERMS = [
@@ -338,6 +355,18 @@ const SUBJECT_BASELINE_TEMPLATES = {
     model_answer: 'Inspect physical switch link LEDs (L1), verify VLAN trunking & MAC tables (L2), check IP/DHCP gateway routing (L3), and validate DNS lookup & firewall rules cleanly.',
     must_hit_concepts: ['vlan', 'dhcp', 'dns', 'switch', 'gateway'],
     red_flag_pitfalls: ['wipe operating system immediately']
+  },
+  'operating': {
+    question: 'Explain process vs. thread scheduling, virtual memory paging, and how you diagnose deadlocks or high I/O wait on production Linux hosts.',
+    model_answer: 'Distinguish isolated process address spaces vs shared-memory threads, explain page-fault thrashing & mutex lock ordering for deadlock prevention, and inspect iostat/vmstat/ss telemetry.',
+    must_hit_concepts: ['process', 'thread', 'deadlock', 'virtual memory', 'mutex'],
+    red_flag_pitfalls: ['reboot production server without diagnostics']
+  },
+  'hardware': {
+    question: 'Walk through your structured lab hardware troubleshooting workflow when multiple engineering workstations fail POST or exhibit intermittent RAM/storage faults.',
+    model_answer: 'Isolate PSU rails & beep/POST diagnostic codes, reseat ECC/DDR modules and test with MemTest86, inspect SMART NVMe health and thermal throttling, and log standardized ticket remediation.',
+    must_hit_concepts: ['post', 'ram', 'bios', 'diagnostics', 'thermal'],
+    red_flag_pitfalls: ['swap components blindly without ESD grounding']
   },
   'cloud': {
     question: 'How do you implement zero-downtime canary deployments, non-root container hardening, and pod autoscaling across Docker/Kubernetes?',
@@ -707,7 +736,14 @@ const CONCEPT_SYNONYMS = {
   container: ['containers', 'containerized', 'docker'],
   validation: ['validate', 'validated', 'validating'],
   isolation: ['isolate', 'isolated', 'isolating'],
-  rollback: ['rollbacks', 'rolled back']
+  rollback: ['rollbacks', 'rolled back'],
+  deadlock: ['deadlocks', 'livelock', 'race condition', 'starvation'],
+  thread: ['threads', 'multithreading', 'multithreaded', 'concurrency'],
+  'virtual memory': ['paging', 'page fault', 'mmu', 'swap'],
+  mutex: ['semaphore', 'semaphores', 'lock', 'locks'],
+  diagnostics: ['diagnostic', 'diagnose', 'troubleshooting', 'smart', 'memtest'],
+  post: ['power-on self-test', 'beep code', 'boot failure'],
+  owasp: ['injection', 'xss', 'csrf', 'ssrf', 'broken access control']
 };
 
 function matchesConceptTerm(answerLower, rawTerm) {

@@ -15,52 +15,54 @@ import {
 import { CompetencyRadar } from './Charts.jsx'
 import { Icons } from './Icons.jsx'
 
-const DEMO_ACCOUNTS = [
-  {
-    id: 'demo-poly-hr',
-    label: 'Dr. V. K. Patil',
-    subtitle: 'Govt Polytechnic · HR',
-    user_id: 'USR-HR-01',
-    name: 'Dr. V. K. Patil (Principal & Head HR)',
-    email: 'principal@govtpoly.ac.in',
-    password: 'AdminPassword@2026',
-    role: 'hr_recruiter',
-    tenant_id: 'govt_polytechnic',
-  },
-  {
-    id: 'demo-apex-hr',
-    label: 'Vikram Mehta',
-    subtitle: 'Apex Systems · HR Lead',
-    user_id: 'USR-HR-02',
-    name: 'Vikram Mehta (Talent Acquisition Lead)',
-    email: 'hr@apexsystems.com',
-    password: 'ApexLead@2026',
-    role: 'hr_recruiter',
-    tenant_id: 'apex_systems',
-  },
-  {
-    id: 'demo-cand-sarah',
-    label: 'Sarah Jones',
-    subtitle: 'Candidate · Govt Poly',
-    user_id: 'USR-CAND-01',
-    name: 'Sarah Jones',
-    email: 'sarah.jones@example.com',
-    password: 'Password@123',
-    role: 'candidate',
-    tenant_id: 'govt_polytechnic',
-  },
-  {
-    id: 'demo-global-admin',
-    label: 'Atharva Teli',
-    subtitle: 'Global System Admin · Multi-Tenant',
-    user_id: 'USR-ADMIN-01',
-    name: 'Atharva Teli (System & Database Admin)',
-    email: 'atharva.teli4711@gmail.com',
-    password: 'SuperAdmin@2026',
-    role: 'admin',
-    tenant_id: 'govt_polytechnic',
-  },
-]
+const DEMO_ACCOUNTS = import.meta.env.DEV
+  ? [
+      {
+        id: 'demo-poly-hr',
+        label: 'Dr. V. K. Patil',
+        subtitle: 'Govt Polytechnic · HR',
+        user_id: 'USR-HR-01',
+        name: 'Dr. V. K. Patil (Principal & Head HR)',
+        email: 'principal@govtpoly.ac.in',
+        password: 'AdminPassword@2026',
+        role: 'hr_recruiter',
+        tenant_id: 'govt_polytechnic',
+      },
+      {
+        id: 'demo-apex-hr',
+        label: 'Vikram Mehta',
+        subtitle: 'Apex Systems · HR Lead',
+        user_id: 'USR-HR-02',
+        name: 'Vikram Mehta (Talent Acquisition Lead)',
+        email: 'hr@apexsystems.com',
+        password: 'ApexLead@2026',
+        role: 'hr_recruiter',
+        tenant_id: 'apex_systems',
+      },
+      {
+        id: 'demo-cand-sarah',
+        label: 'Sarah Jones',
+        subtitle: 'Candidate · Govt Poly',
+        user_id: 'USR-CAND-01',
+        name: 'Sarah Jones',
+        email: 'sarah.jones@example.com',
+        password: 'Password@123',
+        role: 'candidate',
+        tenant_id: 'govt_polytechnic',
+      },
+      {
+        id: 'demo-global-admin',
+        label: 'Atharva Teli',
+        subtitle: 'Global System Admin · Multi-Tenant',
+        user_id: 'USR-ADMIN-01',
+        name: 'Atharva Teli (System & Database Admin)',
+        email: 'atharva.teli4711@gmail.com',
+        password: 'SuperAdmin@2026',
+        role: 'admin',
+        tenant_id: 'govt_polytechnic',
+      },
+    ]
+  : []
 
 const STATUS_ACTIONS = [
   { value: 'shortlisted', label: 'Shortlisted' },
@@ -1722,26 +1724,28 @@ function AuthModalContent({ onClose, currentUser, onLoginSuccess, onLogout }) {
           </div>
         )}
 
-        <div>
-          <div className="form-label" style={{ marginBottom: 8 }}>
-            <span>1-Click Demo Workspaces</span>
-            <span className="form-hint">Instant Role & Tenant Access</span>
+        {DEMO_ACCOUNTS.length > 0 && (
+          <div>
+            <div className="form-label" style={{ marginBottom: 8 }}>
+              <span>1-Click Demo Workspaces</span>
+              <span className="form-hint">Instant Role & Tenant Access</span>
+            </div>
+            <div className="demo-creds-grid">
+              {DEMO_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.id}
+                  type="button"
+                  className="demo-cred-btn"
+                  disabled={loading}
+                  onClick={() => handleDemoClick(acc)}
+                >
+                  <span className="demo-cred-name">{acc.label}</span>
+                  <span className="demo-cred-meta">{acc.subtitle}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="demo-creds-grid">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.id}
-                type="button"
-                className="demo-cred-btn"
-                disabled={loading}
-                onClick={() => handleDemoClick(acc)}
-              >
-                <span className="demo-cred-name">{acc.label}</span>
-                <span className="demo-cred-meta">{acc.subtitle}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
 
         {!currentUser && (
           <div className="filter-pills-group">

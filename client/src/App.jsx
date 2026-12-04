@@ -667,7 +667,11 @@ export default function App() {
                 onClick={() => setAuthModalOpen(true)}
               >
                 <Icons.LogIn size={14} />
-                <span>{currentUser ? 'Workspace & Demo Roles' : 'Sign In / 1-Click Demo Roles'}</span>
+                <span>
+                  {currentUser
+                    ? import.meta.env.DEV ? 'Workspace & Demo Roles' : 'Account & Session'
+                    : import.meta.env.DEV ? 'Sign In / 1-Click Demo Roles' : 'Sign In / Register'}
+                </span>
               </button>
             )}
 
@@ -729,7 +733,7 @@ export default function App() {
           {dataMode === 'live' && !currentUser && (
             <div className="blind-mode-banner" style={{ marginBottom: 16 }}>
               <span>
-                <strong>Enterprise Security Active:</strong> API routes enforce JWT authentication and Tenant Row-Level Security (RLS). Browse public openings below or click <strong>Sign In / 1-Click Demo Roles</strong> to test HR, Institution, Admin, or Candidate portals.
+                <strong>Enterprise Security Active:</strong> API routes enforce JWT authentication and Tenant Row-Level Security (RLS). Browse public openings below or click <strong>{import.meta.env.DEV ? 'Sign In / 1-Click Demo Roles' : 'Sign In / Register'}</strong> to access HR, Institution, Admin, or Candidate portals.
               </span>
               <button
                 type="button"
@@ -738,7 +742,7 @@ export default function App() {
                 onClick={() => setAuthModalOpen(true)}
               >
                 <Icons.LogIn size={14} />
-                <span>Sign In / Demo Roles</span>
+                <span>{import.meta.env.DEV ? 'Sign In / Demo Roles' : 'Sign In'}</span>
               </button>
             </div>
           )}

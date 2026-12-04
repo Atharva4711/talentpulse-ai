@@ -3076,10 +3076,11 @@ body {
   }
 }
 
-/* Print Styles for Official Sealed Letter */
+/* Print Styles for Official Sealed Letter & Executive Report */
 @media print {
   body {
     background: #ffffff !important;
+    color: #0f172a !important;
   }
   .sidebar,
   .topbar,
@@ -3087,7 +3088,8 @@ body {
   .modal-tabs,
   .modal-footer,
   .toast-banner,
-  .no-print {
+  .no-print,
+  .app-container:has(.modal-backdrop) .main-wrapper {
     display: none !important;
   }
   .modal-backdrop {
@@ -3100,6 +3102,8 @@ body {
     border: none;
     max-height: none;
     max-width: 100%;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
   .modal-body {
     padding: 0;
@@ -3107,10 +3111,16 @@ body {
   }
   .letter-sheet,
   .executive-report-sheet {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
     box-shadow: none;
     break-inside: avoid;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+  .executive-report-sheet * {
+    color: #0f172a !important;
   }
 }
 
