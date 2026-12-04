@@ -95,7 +95,9 @@ const CandidateSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Compound index for HR filtering
+// Compound indexes for HR filtering, candidate ownership lookup, and ATS sorting
 CandidateSchema.index({ tenant_id: 1, opening_id: 1, status: 1 });
+CandidateSchema.index({ tenant_id: 1, email: 1 });
+CandidateSchema.index({ tenant_id: 1, ats_score: -1 });
 
 module.exports = mongoose.model('Candidate', CandidateSchema);

@@ -43,16 +43,17 @@ const SKILL_ALIASES = {
   'rest api': ['rest api', 'restful', 'rest apis', 'restful apis'],
   microservices: ['microservices', 'micro-services', 'event-driven architecture'],
   'system design': ['system design', 'distributed systems', 'high availability', 'scalability'],
-  security: ['security', 'owasp', 'cybersecurity', 'rbac', 'oauth', 'jwt', 'tls', 'xss'],
+  security: ['security', 'owasp', 'cybersecurity', 'rbac', 'oauth', 'jwt', 'tls', 'xss', 'csrf', 'ssrf'],
   'database management': ['database management', 'dbms', 'sql', 'postgresql', 'mysql', 'relational database'],
   'data structures': ['data structures', 'dsa', 'algorithms', 'linked list', 'trees', 'graphs'],
   'curriculum design': ['curriculum design', 'syllabus design', 'curriculum', 'lesson plan', 'outcome-based'],
   'assessment design': ['assessment design', 'rubric', 'rubrics', 'bloom', 'nba', 'naac'],
   mentorship: ['mentorship', 'thesis mentorship', 'mentored', 'mentoring'],
-  linux: ['linux', 'ubuntu', 'bash', 'shell scripting'],
+  'operating systems': ['operating systems', 'os', 'linux', 'kernel', 'virtual memory', 'paging', 'semaphore', 'mutex', 'deadlock'],
+  linux: ['linux', 'ubuntu', 'bash', 'shell scripting', 'systemd'],
   git: ['git', 'github', 'gitlab', 'version control'],
-  hardware: ['hardware', 'motherboard', 'ram', 'workstation'],
-  networking: ['networking', 'lan', 'vlan', 'tcp/ip', 'switches', 'routers', 'dns', 'dhcp'],
+  hardware: ['hardware', 'motherboard', 'ram', 'workstation', 'bios', 'post', 'diagnostics'],
+  networking: ['networking', 'lan', 'vlan', 'tcp/ip', 'subnet', 'switches', 'routers', 'dns', 'dhcp'],
   troubleshooting: ['troubleshooting', 'diagnostics', 'root cause', 'debugging', 'sla']
 };
 
@@ -339,7 +340,14 @@ const CONCEPT_SYNONYMS = {
   container: ['containers', 'containerized', 'docker'],
   validation: ['validate', 'validated', 'validating'],
   isolation: ['isolate', 'isolated', 'isolating'],
-  rollback: ['rollbacks', 'rolled back']
+  rollback: ['rollbacks', 'rolled back'],
+  deadlock: ['deadlocks', 'livelock', 'race condition', 'starvation'],
+  thread: ['threads', 'multithreading', 'multithreaded', 'concurrency'],
+  'virtual memory': ['paging', 'page fault', 'mmu', 'swap'],
+  mutex: ['semaphore', 'semaphores', 'lock', 'locks'],
+  diagnostics: ['diagnostic', 'diagnose', 'troubleshooting', 'smart', 'memtest'],
+  post: ['power-on self-test', 'beep code', 'boot failure'],
+  owasp: ['injection', 'xss', 'csrf', 'ssrf', 'broken access control']
 };
 
 function matchesInflectedToken(answerLower, term) {

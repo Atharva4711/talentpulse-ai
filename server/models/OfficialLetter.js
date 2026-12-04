@@ -69,4 +69,7 @@ const OfficialLetterSchema = new mongoose.Schema({
   timestamps: true
 });
 
+OfficialLetterSchema.index({ tenant_id: 1, letter_type: 1, createdAt: -1 });
+OfficialLetterSchema.index({ candidate_id: 1, createdAt: -1 });
+
 module.exports = mongoose.model('OfficialLetter', OfficialLetterSchema);
