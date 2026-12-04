@@ -714,7 +714,10 @@ function verifyEvaluationScoresServer(body = {}, opening = null, options = {}) {
       evaluateInterviewTurnServer({
         question: qe?.question || '',
         answerText: qe?.answer || '',
+        wpm: typeof qe?.wpm === 'number' ? qe.wpm : 130,
+        fillerCount: typeof qe?.fillerCount === 'number' ? qe.fillerCount : undefined,
         opening,
+        stage: qe?.stage ?? null,
         question_id: qe?.baseline_question_id || ''
       })
     );
@@ -723,6 +726,7 @@ function verifyEvaluationScoresServer(body = {}, opening = null, options = {}) {
       0
     );
     const avgWords = totalWords / qEvals.length;
+    const hasSpamTurn = turnScores.some((t) => Array.isArray(t.redFlags) && t.redFlags.some((f) => /repetition|stuffing/i.test(f)));
     const avgTech = roundOne(turnScores.reduce((s, t) => s + t.technicalScore, 0) / turnScores.length);
     const avgComm = roundOne(turnScores.reduce((s, t) => s + t.communicationScore, 0) / turnScores.length);
     const avgProb = roundOne(turnScores.reduce((s, t) => s + t.problemSolvingScore, 0) / turnScores.length);
@@ -730,7 +734,7 @@ function verifyEvaluationScoresServer(body = {}, opening = null, options = {}) {
     const maxComm = Math.max(...turnScores.map((t) => t.communicationScore));
     const maxProb = Math.max(...turnScores.map((t) => t.problemSolvingScore));
 
-    if (avgWords < 10 || technical > maxTech + 20 || communication > maxComm + 20 || problemSolving > maxProb + 20) {
+    if (avgWords < 10 || hasSpamTurn || technical > maxTech + 25 || communication > maxComm + 25 || problemSolving > maxProb + 25) {
       technical = avgTech;
       communication = avgComm;
       problemSolving = avgProb;
