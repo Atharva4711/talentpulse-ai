@@ -452,6 +452,10 @@ export async function loadPlatformData() {
     );
 
   if (authExpired) {
+    setAuthToken('');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('tp_user');
+    }
     return {
       mode: 'live',
       authRequired: true,

@@ -1156,7 +1156,7 @@ export function InterviewBotStudio({
           </header>
 
           {/* Center Orb + Live Subtitles */}
-          <div className="studio-stage-center">
+          <div className={`studio-stage-center${composerOpen ? ' composer-open' : ''}`}>
             <div className="studio-status-chip">
               <span className={`studio-status-dot ${aiOrbState}`} />
               <span>{statusText}</span>

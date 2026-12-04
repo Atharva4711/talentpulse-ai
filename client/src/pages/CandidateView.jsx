@@ -28,13 +28,13 @@ import {
 const PIPELINE_GROUPS = [
   {
     key: 'applied',
-    label: 'Applied & Screening',
+    label: 'Applied',
     color: '#6366f1',
     match: (c) => c.status === 'applied' || c.status === 'screening',
   },
   {
     key: 'interview',
-    label: 'Scheduled & Eval',
+    label: 'In Review',
     color: '#06b6d4',
     match: (c) => c.status === 'interview_scheduled' || c.status === 'evaluated',
   },
@@ -252,7 +252,8 @@ export function CandidateView({
   )
 
   const displayName = activeCandidate?.full_name || currentUser?.name || 'Candidate'
-  const firstName = String(displayName).trim().split(/\s+/)[0] || 'Candidate'
+  const cleanName = String(displayName).replace(/^(?:Dr\.?|Prof\.?|Mr\.?|Ms\.?)\s+/i, '').trim()
+  const firstName = cleanName.split(/\s+/)[0] || 'Candidate'
   const shortlistedCount = myApplications.filter(
     (c) => c.status === 'shortlisted' || c.status === 'hired'
   ).length
@@ -261,7 +262,7 @@ export function CandidateView({
     if (isSignedCandidate) {
       return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className="status-badge active">Signed in: {currentUser.email}</span>
+          <span className="status-badge active" style={{ textTransform: 'none' }}>Signed in: {currentUser.email}</span>
           <button
             type="button"
             className="primary-action-btn"

@@ -2818,6 +2818,11 @@ body {
   justify-content: flex-end;
   padding: 16px 24px 104px;
   pointer-events: none;
+  transition: padding-bottom 0.2s ease;
+}
+
+.studio-stage-center.composer-open {
+  padding-bottom: 274px;
 }
 
 .studio-status-chip {
@@ -3073,6 +3078,19 @@ body {
   .studio-dock-btn {
     padding: 7px 11px;
     font-size: 11.5px;
+  }
+}
+
+@media (max-width: 720px) {
+  .studio-pip-cam {
+    top: 64px;
+    bottom: auto;
+    right: 10px;
+    width: 132px;
+  }
+  .studio-subtitles {
+    max-width: 100%;
+    margin-right: 0;
   }
 }
 

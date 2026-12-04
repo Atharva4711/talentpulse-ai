@@ -77,7 +77,11 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const raw = localStorage.getItem('tp_user')
-      return raw ? JSON.parse(raw) : null
+      if (!raw || !getAuthToken()) {
+        localStorage.removeItem('tp_user')
+        return null
+      }
+      return JSON.parse(raw)
     } catch {
       return null
     }
@@ -121,6 +125,9 @@ export default function App() {
   const refreshData = useCallback(
     async ({ silent = false } = {}) => {
       const payload = await loadPlatformData()
+      if (payload.authRequired) {
+        setCurrentUser(null)
+      }
       setDataMode(payload.mode)
       setHealth(payload.health)
       setOpenings(payload.openings)
@@ -146,6 +153,9 @@ export default function App() {
     let active = true
     loadPlatformData().then((payload) => {
       if (!active) return
+      if (payload.authRequired) {
+        setCurrentUser(null)
+      }
       setDataMode(payload.mode)
       setHealth(payload.health)
       setOpenings(payload.openings)

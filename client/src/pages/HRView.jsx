@@ -40,13 +40,13 @@ const TENANT_FILTERS = [
 const DONUT_GROUPS = [
   {
     key: 'new',
-    label: 'Applied & Screening',
+    label: 'Applied',
     color: '#6366f1',
     match: (c) => c.status === 'applied' || c.status === 'screening',
   },
   {
     key: 'interview',
-    label: 'Scheduled & Eval',
+    label: 'In Review',
     color: '#06b6d4',
     match: (c) => c.status === 'interview_scheduled' || c.status === 'evaluated',
   },
