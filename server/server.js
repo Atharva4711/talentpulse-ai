@@ -38,6 +38,7 @@ const {
   verifyEvaluationScoresServer,
   normalizeBlueprintPayload,
   sanitizeBlueprintForCandidate,
+  sanitizeEvaluationForCandidate,
   evaluateInterviewTurnServer
 } = require('./services/proprietaryEngine');
 const {
@@ -83,6 +84,11 @@ app.use(
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
   })
 );
+
+app.use((_req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
+  next();
+});
 
 const allowedOrigins = (
   process.env.CORS_ORIGINS || 'http://127.0.0.1:5173,http://localhost:5173'
@@ -251,22 +257,33 @@ const sendSafeError = (res, statusCode, err, fallbackMsg = 'Operation failed') =
 
 // 1. PUBLIC HEALTH, SECURITY METADATA & ANTI-BOT CHALLENGE
 app.get('/api/health', (req, res) => {
-  const mongoose = require('mongoose');
   const stateMap = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
 
   const dbPayload = IS_PROD
     ? { status: stateMap[mongoose.connection.readyState] }
     : {
         status: stateMap[mongoose.connection.readyState],
-        name: mongoose.connection.name,
-        host: mongoose.connection.host,
-        cluster: 'Cluster0 (Atlas Cloud)'
+        name: mongoose.connection.name
       };
 
   res.json({
     status: 'healthy',
     platform: 'TalentPulse AI MERN Gateway',
-    leads: ['Atharva Teli', 'Viraj'],
+    security: {
+      jwt_auth: true,
+      rls_enforced: true,
+      server_rescoring: true,
+      rate_limiting: true
+    },
+    database: dbPayload,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/health/diagnostics', authenticateToken, requireRole('admin'), (_req, res) => {
+  const stateMap = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
+  res.json({
+    status: 'healthy',
     security: {
       jwt_auth: true,
       rls_enforced: true,
@@ -275,7 +292,12 @@ app.get('/api/health', (req, res) => {
       rate_limiting: true,
       debug_mode: !IS_PROD
     },
-    database: dbPayload,
+    database: {
+      status: stateMap[mongoose.connection.readyState],
+      name: mongoose.connection.name,
+      host: mongoose.connection.host,
+      cluster: 'Cluster0 (Atlas Cloud)'
+    },
     timestamp: new Date().toISOString()
   });
 });
@@ -910,17 +932,21 @@ app.get('/api/reports/candidate/:candidateId', authenticateToken, async (req, re
         ? candidate.cv_summary.custom_probe_questions
         : missingSkills.map((sk) => `Probe hands-on production depth in ${sk} since it is missing from the candidate CV.`);
 
+    const isCandidateActor = req.user.role === 'candidate';
+    const responseOpening = isCandidateActor && opening ? sanitizeBlueprintForCandidate(opening) : opening;
+    const responseEvaluation = isCandidateActor && evaluation ? sanitizeEvaluationForCandidate(evaluation) : evaluation;
+
     const reportPayload = {
       candidate,
-      opening,
-      evaluation,
+      opening: responseOpening,
+      evaluation: responseEvaluation,
       assessments,
       session,
       letter,
       analytics: {
         overall_score: overallScore,
         hire_signal: hireSignal,
-        cohort_size: cohortSize,
+        cohort_size: isCandidateActor ? 1 : cohortSize,
         ats_percentile: atsPercentile,
         missing_skills: missingSkills,
         strengths,
@@ -995,7 +1021,10 @@ app.get('/api/evaluations', authenticateToken, async (req, res) => {
     }
 
     const evaluations = await Evaluation.find(filter).sort({ createdAt: -1 });
-    res.json({ success: true, count: evaluations.length, data: evaluations });
+    const data = req.user.role === 'candidate'
+      ? evaluations.map((ev) => sanitizeEvaluationForCandidate(ev))
+      : evaluations;
+    res.json({ success: true, count: data.length, data });
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -1014,7 +1043,8 @@ app.get('/api/evaluations/:candidateId', authenticateToken, async (req, res) => 
       const scope = await resolveTenantScope(req, evaluation.tenant_id);
       if (!scope.allowed) return res.status(403).json({ error: 'Forbidden' });
     }
-    res.json({ success: true, data: evaluation });
+    const data = req.user.role === 'candidate' ? sanitizeEvaluationForCandidate(evaluation) : evaluation;
+    res.json({ success: true, data });
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -1072,12 +1102,23 @@ app.post('/api/evaluations', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Forbidden: cross-tenant or IDOR mutation blocked' });
     }
 
+    const isCandidateActor = req.user.role === 'candidate';
+    if (isCandidateActor && (!Array.isArray(req.body?.question_evaluations) || req.body.question_evaluations.length === 0)) {
+      return res.status(400).json({ error: 'Interview evaluation requires completed question transcripts' });
+    }
+
     const opening = await JobOpening.findOne({ opening_id: existingCand.opening_id });
 
-    // Authoritative server-side score calculation, baseline coverage verification & proctor integrity enforcement
-    const verifiedScores = verifyEvaluationScoresServer(req.body, opening);
+    // Server-side score verification, baseline matching, and proctoring integrity checks.
+    const verifiedScores = verifyEvaluationScoresServer(req.body, opening, {
+      enforceTranscriptVerification: isCandidateActor
+    });
     const claimedComposite = Number(req.body?.composite_score) || 0;
-    if (Math.abs(claimedComposite - verifiedScores.composite_score) > 10 || verifiedScores.injection_blocked) {
+    if (
+      Math.abs(claimedComposite - verifiedScores.composite_score) > 10 ||
+      verifiedScores.injection_blocked ||
+      verifiedScores.transcript_tamper_detected
+    ) {
       await logAuditEvent(req, {
         action: 'SCORE_TAMPER_OVERRIDDEN',
         tenant_id: existingCand.tenant_id,
@@ -1087,7 +1128,8 @@ app.post('/api/evaluations', authenticateToken, async (req, res) => {
         details: {
           claimed_composite: claimedComposite,
           verified_composite: verifiedScores.composite_score,
-          injection_blocked: verifiedScores.injection_blocked
+          injection_blocked: verifiedScores.injection_blocked,
+          transcript_tamper_detected: verifiedScores.transcript_tamper_detected
         }
       });
     }
@@ -1161,7 +1203,7 @@ app.post('/api/evaluations', authenticateToken, async (req, res) => {
 
     res.status(201).json({
       success: true,
-      data: evaluation,
+      data: isCandidateActor ? sanitizeEvaluationForCandidate(evaluation) : evaluation,
       auto_action: {
         cutoff_qualified: verifiedScores.cutoff_qualified,
         auto_shortlisted: autoShortlisted,
@@ -1476,6 +1518,29 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
 
     const tenantId = scope.tenant;
     const filter = tenantId ? { tenant_id: tenantId } : {};
+    const isCandidateActor = req.user.role === 'candidate';
+
+    let candFilter = filter;
+    let recordFilter = filter;
+    let notifFilter = {
+      ...(tenantId ? { tenant_id: trustedIn([tenantId, 'all']) } : {}),
+      is_read: false
+    };
+
+    if (isCandidateActor) {
+      const normalizedEmail = String(req.user.email || '').toLowerCase();
+      candFilter = { tenant_id: req.user.tenant_id, email: normalizedEmail };
+      const ownCandidates = await Candidate.find(candFilter).select('candidate_id');
+      const ownIds = ownCandidates.map((c) => c.candidate_id);
+      recordFilter = { tenant_id: req.user.tenant_id, candidate_id: trustedIn(ownIds) };
+      notifFilter = {
+        tenant_id: trustedIn([req.user.tenant_id, 'all']),
+        target_role: trustedIn(['candidate', 'all']),
+        is_read: false
+      };
+    }
+
+    const openingFilter = isCandidateActor ? { ...filter, status: 'active' } : filter;
 
     const [
       openingStats,
@@ -1487,7 +1552,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
       unreadNotificationsCount
     ] = await Promise.all([
       JobOpening.aggregate([
-        { $match: filter },
+        { $match: openingFilter },
         {
           $group: {
             _id: { tenant_id: '$tenant_id', status: '$status' },
@@ -1497,7 +1562,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
         }
       ]),
       Candidate.aggregate([
-        { $match: filter },
+        { $match: candFilter },
         {
           $group: {
             _id: { tenant_id: '$tenant_id', status: '$status' },
@@ -1507,7 +1572,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
         }
       ]),
       Evaluation.aggregate([
-        { $match: filter },
+        { $match: recordFilter },
         {
           $group: {
             _id: '$tenant_id',
@@ -1517,7 +1582,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
         }
       ]),
       OfficialLetter.aggregate([
-        { $match: filter },
+        { $match: recordFilter },
         {
           $group: {
             _id: { tenant_id: '$tenant_id', letter_type: '$letter_type' },
@@ -1526,12 +1591,9 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
           }
         }
       ]),
-      AssessmentSubmission.countDocuments(filter),
-      InterviewSession.countDocuments(filter),
-      Notification.countDocuments({
-        ...(tenantId ? { tenant_id: trustedIn([tenantId, 'all']) } : {}),
-        is_read: false
-      })
+      AssessmentSubmission.countDocuments(recordFilter),
+      InterviewSession.countDocuments(recordFilter),
+      Notification.countDocuments(notifFilter)
     ]);
 
     const tenantsToReport = tenantId ? [tenantId] : KNOWN_TENANTS;

@@ -88,6 +88,19 @@ const METRIC_REGEX =
   /(?:[₹$]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|b|lpa|ctc)\b)?|\b\d[\d,.]*\s?(?:%|k\+|m\+)|(?:\b\d[\d,.]*\s?(?:ms|s|sec|fps|rps|qps|tps|x|k|m|mbps|gbps|tb|gb)\b)|\b\d[\d,]*\+?\s+(?:(?:monthly|daily|active|concurrent|diploma|total)\s+)?(?:users|candidates|students|requests|employees|microservices|pages|records|assessments|clients|endpoints|deployments|nodes|hours|minutes|days|incidents|clusters|patents|citations|uptime)\b)/gi;
 
 const TERM_REGEX_CACHE = new Map();
+const MAX_REGEX_CACHE_ENTRIES = 4000;
+
+function getCachedRegex(key, factory) {
+  let pattern = TERM_REGEX_CACHE.get(key);
+  if (!pattern) {
+    if (TERM_REGEX_CACHE.size >= MAX_REGEX_CACHE_ENTRIES) {
+      TERM_REGEX_CACHE.clear();
+    }
+    pattern = factory();
+    TERM_REGEX_CACHE.set(key, pattern);
+  }
+  return pattern;
+}
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -96,11 +109,10 @@ function escapeRegex(value) {
 function matchesTerm(textLower, term) {
   const normalized = term.trim().toLowerCase();
   if (!normalized) return false;
-  let pattern = TERM_REGEX_CACHE.get(normalized);
-  if (!pattern) {
-    pattern = new RegExp(`(^|[^a-z0-9])${escapeRegex(normalized)}([^a-z0-9]|$)`, 'i');
-    TERM_REGEX_CACHE.set(normalized, pattern);
-  }
+  const pattern = getCachedRegex(
+    normalized,
+    () => new RegExp(`(^|[^a-z0-9])${escapeRegex(normalized)}([^a-z0-9]|$)`, 'i')
+  );
   return pattern.test(textLower);
 }
 
@@ -343,11 +355,10 @@ function matchesInflectedToken(answerLower, term) {
   if (/^[a-z]{5,}$/.test(term)) {
     const stem = term.replace(/(?:ization|ation|tion|ment|ness|ing|ies|ied|ed|es|er|s|y|al)$/, '');
     if (stem.length >= 4) {
-      let pat = TERM_REGEX_CACHE.get(`stem:${stem}`);
-      if (!pat) {
-        pat = new RegExp(`(^|[^a-z0-9])${escapeRegex(stem)}[a-z]{0,6}([^a-z0-9]|$)`, 'i');
-        TERM_REGEX_CACHE.set(`stem:${stem}`, pat);
-      }
+      const pat = getCachedRegex(
+        `stem:${stem}`,
+        () => new RegExp(`(^|[^a-z0-9])${escapeRegex(stem)}[a-z]{0,6}([^a-z0-9]|$)`, 'i')
+      );
       return pat.test(answerLower);
     }
   }
@@ -645,13 +656,32 @@ function evaluateInterviewTurnServer({
 }
 
 /**
+ * Removes reference model answer excerpts before returning Evaluation documents to candidates.
+ */
+function sanitizeEvaluationForCandidate(evaluation) {
+  if (!evaluation) return evaluation;
+  const plain = typeof evaluation.toObject === 'function' ? evaluation.toObject() : { ...evaluation };
+  if (Array.isArray(plain.question_evaluations)) {
+    plain.question_evaluations = plain.question_evaluations.map((qe) => {
+      if (!qe || typeof qe !== 'object') return qe;
+      const copy = { ...qe };
+      delete copy.model_answer_excerpt;
+      delete copy.model_answer;
+      delete copy.red_flag_pitfalls;
+      return copy;
+    });
+  }
+  return plain;
+}
+
+/**
  * Authoritative server-side verification for interview evaluations ("Never trust the frontend").
  * Enforces role-specific blueprint pass cutoffs, strictness, multimodal weights, and baseline coverage.
  */
-function verifyEvaluationScoresServer(body = {}, opening = null) {
-  const technical = clamp(Number(body.technical_score) || 0);
-  const communication = clamp(Number(body.communication_score) || 0);
-  const problemSolving = clamp(Number(body.problem_solving_score) || 0);
+function verifyEvaluationScoresServer(body = {}, opening = null, options = {}) {
+  let technical = clamp(Number(body.technical_score) || 0);
+  let communication = clamp(Number(body.communication_score) || 0);
+  let problemSolving = clamp(Number(body.problem_solving_score) || 0);
   const hasMultimodal =
     body.confidence_score !== undefined &&
     body.confidence_score !== null &&
@@ -677,6 +707,36 @@ function verifyEvaluationScoresServer(body = {}, opening = null) {
 
   const qEvals = Array.isArray(body.question_evaluations) ? body.question_evaluations : [];
   const injectionInTranscript = qEvals.some((qe) => PROMPT_INJECTION_REGEX.test(String(qe?.answer || '')));
+
+  let transcriptTamperDetected = false;
+  if (options.enforceTranscriptVerification && qEvals.length > 0 && !injectionInTranscript) {
+    const turnScores = qEvals.map((qe) =>
+      evaluateInterviewTurnServer({
+        question: qe?.question || '',
+        answerText: qe?.answer || '',
+        opening,
+        question_id: qe?.baseline_question_id || ''
+      })
+    );
+    const totalWords = qEvals.reduce(
+      (sum, qe) => sum + String(qe?.answer || '').trim().split(/\s+/).filter(Boolean).length,
+      0
+    );
+    const avgWords = totalWords / qEvals.length;
+    const avgTech = roundOne(turnScores.reduce((s, t) => s + t.technicalScore, 0) / turnScores.length);
+    const avgComm = roundOne(turnScores.reduce((s, t) => s + t.communicationScore, 0) / turnScores.length);
+    const avgProb = roundOne(turnScores.reduce((s, t) => s + t.problemSolvingScore, 0) / turnScores.length);
+    const maxTech = Math.max(...turnScores.map((t) => t.technicalScore));
+    const maxComm = Math.max(...turnScores.map((t) => t.communicationScore));
+    const maxProb = Math.max(...turnScores.map((t) => t.problemSolvingScore));
+
+    if (avgWords < 10 || technical > maxTech + 20 || communication > maxComm + 20 || problemSolving > maxProb + 20) {
+      technical = avgTech;
+      communication = avgComm;
+      problemSolving = avgProb;
+      transcriptTamperDetected = true;
+    }
+  }
 
   const strictness = opening?.interview_blueprint?.strictness || 'balanced';
   const passCutoff = Math.max(40, Math.min(98, Number(opening?.interview_blueprint?.pass_cutoff_pct) || 85));
@@ -728,6 +788,7 @@ function verifyEvaluationScoresServer(body = {}, opening = null) {
     composite_score: compositeScore,
     cutoff_qualified: cutoffQualified,
     injection_blocked: injectionInTranscript,
+    transcript_tamper_detected: transcriptTamperDetected,
     ...(baselineCovCount > 0
       ? {
           baseline_coverage_avg: Math.round(baselineCovSum / baselineCovCount),
@@ -743,6 +804,7 @@ module.exports = {
   computeHireSignalServer,
   normalizeBlueprintPayload,
   sanitizeBlueprintForCandidate,
+  sanitizeEvaluationForCandidate,
   evaluateBaselineMatchServer,
   evaluateInterviewTurnServer,
   PROMPT_INJECTION_REGEX

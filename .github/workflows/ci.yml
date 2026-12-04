@@ -61,3 +61,37 @@ jobs:
           node --check config/db.js
           node --check seeders/cleanAndSeedDB.js
           for f in models/*.js; do node --check "$f"; done
+
+  secret-scan:
+    name: Credential & Secret Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Scan Tracked Tree for Exposed Secrets
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          pat = re.compile(r'mongodb(?:\+srv)?://(?!(?:<username>|\*\*\*|<user>))[^\s"\'<>`\\]+|AIza[0-9A-Za-z\-_]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}')
+          skip_dirs = {'.git', 'node_modules', 'dist', '__pycache__'}
+          skip_files = {'.env.example', 'CloudAiStudioModal.jsx'}
+          hits = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in skip_dirs]
+              for fn in files:
+                  if fn in skip_files or fn.endswith(('.png', '.jpg', '.jpeg', '.woff', '.woff2', '.wasm', '.task', '.bin', '.ico', '.svg')):
+                      continue
+                  p = os.path.join(root, fn)
+                  try:
+                      with open(p, 'r', encoding='utf-8', errors='ignore') as fh:
+                          for idx, line in enumerate(fh, 1):
+                              if pat.search(line):
+                                  hits.append(f'{p}:{idx}')
+                  except OSError:
+                      pass
+          if hits:
+              print('Exposed secret candidate(s) detected at:', hits)
+              sys.exit(1)
+          print('Secret scan passed with 0 findings.')
+          PY
