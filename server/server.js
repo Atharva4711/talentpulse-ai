@@ -1679,6 +1679,35 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
   }
 });
 
+// Admin-only cleanup for synthetic QA test records (@qa-talentpulse.test / @qa-bp.test / JOB-QA- / CAND-QA-)
+app.delete('/api/admin/qa-artifacts', authenticateToken, requireRole('admin'), async (req, res) => {
+  try {
+    const qaEmailRx = /@qa-(?:talentpulse|bp)\.test$/i;
+    const qaIdRx = /^(?:JOB|CAND)-QA-/i;
+    const qaCands = await Candidate.find({ $or: [{ candidate_id: qaIdRx }, { email: qaEmailRx }] }).select('candidate_id');
+    const qaJobs = await JobOpening.find({ opening_id: qaIdRx }).select('opening_id');
+    const candIds = qaCands.map((c) => c.candidate_id);
+    const jobIds = qaJobs.map((j) => j.opening_id);
+    const idPool = [...candIds, ...jobIds];
+
+    const results = await Promise.all([
+      JobOpening.deleteMany({ opening_id: qaIdRx }),
+      Candidate.deleteMany({ $or: [{ candidate_id: qaIdRx }, { email: qaEmailRx }] }),
+      Evaluation.deleteMany({ candidate_id: candIds.length ? trustedIn(candIds) : qaIdRx }),
+      OfficialLetter.deleteMany({ candidate_id: candIds.length ? trustedIn(candIds) : qaIdRx }),
+      AssessmentSubmission.deleteMany({ candidate_id: candIds.length ? trustedIn(candIds) : qaIdRx }),
+      InterviewSession.deleteMany({ candidate_id: candIds.length ? trustedIn(candIds) : qaIdRx }),
+      Notification.deleteMany({ candidate_id: candIds.length ? trustedIn(candIds) : qaIdRx }),
+      User.deleteMany({ email: qaEmailRx }),
+      AuditLog.deleteMany({ resource_id: idPool.length ? trustedIn(idPool) : qaIdRx })
+    ]);
+    const deletedCount = results.reduce((sum, r) => sum + (r.deletedCount || 0), 0);
+    res.json({ success: true, deletedCount });
+  } catch (err) {
+    sendSafeError(res, 500, err);
+  }
+});
+
 // Production-Safe Global Error Handler (never leaks stack traces)
 app.use((err, _req, res, _next) => {
   if (err?.message?.includes('CORS')) {
