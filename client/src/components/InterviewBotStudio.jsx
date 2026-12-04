@@ -34,7 +34,7 @@ function getTenantShort(tenantId) {
 /**
  * TalentPulse Live Multimodal AI HR Interview Studio:
  * - Pre-Interview Lobby inside Dashboard + Full-Viewport 3D Orbital Voice Stage
- * - Proprietary TalentPulse Neural-Symbolic Engine (no external keys or third-party branding)
+ * - Proprietary TalentPulse scoring engine (no external keys or third-party branding)
  * - Locked 4-stage linear progression + minimal 4-button single-row bottom dock
  * - MediaPipe Face & Hand Tracking HUD + Strict Anti-Cheat Proctoring
  */
