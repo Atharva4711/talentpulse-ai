@@ -28,13 +28,13 @@ import {
 const PIPELINE_GROUPS = [
   {
     key: 'applied',
-    label: 'Applied & Screening',
+    label: 'Applied',
     color: '#6366f1',
     match: (c) => c.status === 'applied' || c.status === 'screening',
   },
   {
     key: 'interview',
-    label: 'Scheduled & Eval',
+    label: 'In Review',
     color: '#06b6d4',
     match: (c) => c.status === 'interview_scheduled' || c.status === 'evaluated',
   },
@@ -72,11 +72,18 @@ export function CandidateView({
   candidates = [],
   evaluations = [],
   letters = [],
+  assessments = [],
+  sessions = [],
+  notifications = [],
   currentUser,
   onOpenApplyJob,
   onOpenDossier,
   onSaveApplication,
   onSaveEvaluation,
+  onSaveAssessment,
+  onSaveSession,
+  onRefreshData,
+  onMarkNotificationRead,
   showToast,
   theme,
   toggleTheme,
@@ -245,7 +252,8 @@ export function CandidateView({
   )
 
   const displayName = activeCandidate?.full_name || currentUser?.name || 'Candidate'
-  const firstName = String(displayName).trim().split(/\s+/)[0] || 'Candidate'
+  const cleanName = String(displayName).replace(/^(?:Dr\.?|Prof\.?|Mr\.?|Ms\.?)\s+/i, '').trim()
+  const firstName = cleanName.split(/\s+/)[0] || 'Candidate'
   const shortlistedCount = myApplications.filter(
     (c) => c.status === 'shortlisted' || c.status === 'hired'
   ).length
@@ -254,7 +262,7 @@ export function CandidateView({
     if (isSignedCandidate) {
       return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className="status-badge active">Signed in: {currentUser.email}</span>
+          <span className="status-badge active" style={{ textTransform: 'none' }}>Signed in: {currentUser.email}</span>
           <button
             type="button"
             className="primary-action-btn"
@@ -540,15 +548,24 @@ export function CandidateView({
           <InterviewStudioPanel
             candidates={studioCandidates}
             openings={openings}
+            sessions={toArray(sessions).filter(
+              (s) => !activeCandidate || s.candidate_id === activeCandidate.candidate_id
+            )}
             currentCandidateId={activeCandidate?.candidate_id || ''}
             onSaveEvaluation={onSaveEvaluation}
+            onSaveSession={onSaveSession}
+            onRefreshData={onRefreshData}
             showToast={showToast}
           />
         ) : (
           <AssessmentRunnerPanel
             candidates={studioCandidates}
+            assessments={toArray(assessments).filter(
+              (a) => !activeCandidate || a.candidate_id === activeCandidate.candidate_id
+            )}
             currentCandidateId={activeCandidate?.candidate_id || ''}
             onSaveEvaluation={onSaveEvaluation}
+            onSaveAssessment={onSaveAssessment}
             showToast={showToast}
           />
         )}
@@ -755,8 +772,12 @@ export function CandidateView({
         title="Candidate Notifications"
         subtitle={`Status updates, interview tokens, and official letter alerts for ${displayName}.`}
         items={candidateAlerts}
+        notifications={toArray(notifications).filter(
+          (n) => !activeCandidate || !n.candidate_id || n.candidate_id === activeCandidate.candidate_id
+        )}
         candidates={myApplications}
         onOpenDossier={onOpenDossier}
+        onMarkNotificationRead={onMarkNotificationRead}
       />
     )
   }
@@ -765,7 +786,7 @@ export function CandidateView({
     return (
       <SettingsView
         title="Candidate Account & Preferences"
-        subtitle="Manage display theme, candidate session credentials, and Gemini API configuration."
+        subtitle="Manage display theme, candidate session credentials, and TalentPulse security status."
         theme={theme}
         toggleTheme={toggleTheme}
         dataMode={dataMode}

@@ -4,12 +4,13 @@ import {
   ApplyJobModal,
   AuthModal,
   CandidateDossierModal,
+  InterviewBlueprintModal,
   PostJobModal,
 } from './components/Modals.jsx'
 import { CandidateView } from './pages/CandidateView.jsx'
 import { HRView } from './pages/HRView.jsx'
 import { InstitutionView } from './pages/InstitutionView.jsx'
-import { api, loadPlatformData } from './services/api.js'
+import { api, getAuthToken, loadPlatformData, setAuthToken } from './services/api.js'
 import { analyzeResumeAgainstJob } from './utils/atsEngine.js'
 
 const NAV_CONFIG = {
@@ -76,7 +77,11 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const raw = localStorage.getItem('tp_user')
-      return raw ? JSON.parse(raw) : null
+      if (!raw || !getAuthToken()) {
+        localStorage.removeItem('tp_user')
+        return null
+      }
+      return JSON.parse(raw)
     } catch {
       return null
     }
@@ -89,9 +94,13 @@ export default function App() {
   const [candidates, setCandidates] = useState([])
   const [evaluations, setEvaluations] = useState([])
   const [letters, setLetters] = useState([])
+  const [assessments, setAssessments] = useState([])
+  const [sessions, setSessions] = useState([])
+  const [notifications, setNotifications] = useState([])
 
   // Modals & Toast State
   const [postJobOpen, setPostJobOpen] = useState(false)
+  const [blueprintOpening, setBlueprintOpening] = useState(null)
   const [applyJobTarget, setApplyJobTarget] = useState(null)
   const [dossierCandidateId, setDossierCandidateId] = useState('')
   const [authModalOpen, setAuthModalOpen] = useState(false)
@@ -116,12 +125,18 @@ export default function App() {
   const refreshData = useCallback(
     async ({ silent = false } = {}) => {
       const payload = await loadPlatformData()
+      if (payload.authRequired) {
+        setCurrentUser(null)
+      }
       setDataMode(payload.mode)
       setHealth(payload.health)
       setOpenings(payload.openings)
       setCandidates(payload.candidates)
       setEvaluations(payload.evaluations)
       setLetters(payload.letters)
+      setAssessments(payload.assessments || [])
+      setSessions(payload.sessions || [])
+      setNotifications(payload.notifications || [])
       if (!silent) {
         showToast(
           payload.mode === 'live'
@@ -138,12 +153,18 @@ export default function App() {
     let active = true
     loadPlatformData().then((payload) => {
       if (!active) return
+      if (payload.authRequired) {
+        setCurrentUser(null)
+      }
       setDataMode(payload.mode)
       setHealth(payload.health)
       setOpenings(payload.openings)
       setCandidates(payload.candidates)
       setEvaluations(payload.evaluations)
       setLetters(payload.letters)
+      setAssessments(payload.assessments || [])
+      setSessions(payload.sessions || [])
+      setNotifications(payload.notifications || [])
     })
     return () => {
       active = false
@@ -202,11 +223,32 @@ export default function App() {
     }
   }
 
-  const handleSaveApplication = async (payload) => {
+  const handleSaveBlueprint = async (openingId, blueprint) => {
     try {
-      const created = await api.createCandidate(payload)
+      const updated = await api.updateOpeningBlueprint(openingId, blueprint)
+      setOpenings((prev) => prev.map((o) => (o.opening_id === openingId ? updated : o)))
+      showToast(`Saved interview blueprint & baselines for ${updated.title}`)
+      return updated
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        setOpenings((prev) =>
+          prev.map((o) => (o.opening_id === openingId ? { ...o, interview_blueprint: blueprint } : o))
+        )
+        showToast(`Updated blueprint locally in demo mode`, 'warning')
+        return { opening_id: openingId, interview_blueprint: blueprint }
+      }
+      showToast(err.message || 'Failed to save interview blueprint', 'error')
+      throw err
+    }
+  }
+
+  const handleSaveApplication = async (payload, options = {}) => {
+    try {
+      const created = options?.isPublicApply
+        ? await api.submitPublicApplication(payload)
+        : await api.createCandidate(payload)
       setCandidates((prev) => [created, ...prev])
-      showToast(`Application submitted for ${created.full_name} (ATS ${created.ats_score}%)`)
+      showToast(`Application submitted for ${created.full_name} (Verified ATS ${created.ats_score}%)`)
       return created
     } catch (err) {
       if (dataMode === 'fallback' || err?.status === 0) {
@@ -221,6 +263,35 @@ export default function App() {
         return localCandidate
       }
       showToast(err.message || 'Failed to submit application', 'error')
+      throw err
+    }
+  }
+
+  const handleBulkSaveApplications = async (candidatesList = []) => {
+    if (!Array.isArray(candidatesList) || candidatesList.length === 0) return []
+    try {
+      const created = await api.createCandidatesBulk(candidatesList)
+      const createdList = Array.isArray(created) ? created : []
+      setCandidates((prev) => [...createdList, ...prev])
+      showToast(`Ingested ${createdList.length} ranked candidate(s) into TalentPulse pipeline`)
+      return createdList
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        const localBatch = candidatesList.map((item, idx) => ({
+          ...item,
+          candidate_id:
+            item.candidate_id ||
+            `CAND-${Date.now().toString().slice(-4)}${idx}`,
+          interview_token:
+            item.interview_token ||
+            `TP-${Date.now().toString().slice(-3)}${idx}`,
+          createdAt: new Date().toISOString(),
+        }))
+        setCandidates((prev) => [...localBatch, ...prev])
+        showToast(`Ingested ${localBatch.length} batch candidate(s) locally`, 'warning')
+        return localBatch
+      }
+      showToast(err.message || 'Failed to ingest batch applications', 'error')
       throw err
     }
   }
@@ -306,23 +377,101 @@ export default function App() {
     }
   }
 
-  const handleLoginSuccess = (user) => {
+  const handleSaveAssessment = async (payload) => {
+    try {
+      const saved = await api.saveAssessment(payload)
+      setAssessments((prev) => [saved, ...prev])
+      return saved
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        const localSub = {
+          ...payload,
+          submission_id: `SUB-${Date.now().toString().slice(-6)}`,
+          createdAt: new Date().toISOString(),
+        }
+        setAssessments((prev) => [localSub, ...prev])
+        return localSub
+      }
+      throw err
+    }
+  }
+
+  const handleSaveSession = async (payload) => {
+    try {
+      const saved = await api.saveSession(payload)
+      setSessions((prev) => [saved, ...prev])
+      return saved
+    } catch (err) {
+      if (dataMode === 'fallback' || err?.status === 0) {
+        const localSes = {
+          ...payload,
+          session_id: `SES-${Date.now().toString().slice(-6)}`,
+          createdAt: new Date().toISOString(),
+        }
+        setSessions((prev) => [localSes, ...prev])
+        return localSes
+      }
+      throw err
+    }
+  }
+
+  const handleMarkNotificationRead = async (notificationId) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.notification_id === notificationId ? { ...n, is_read: true } : n))
+    )
+    try {
+      await api.markNotificationRead(notificationId)
+    } catch {
+      // Non-blocking UI fallback
+    }
+  }
+
+  const handleMarkAllNotificationsRead = async (scopeTenant = 'all') => {
+    setNotifications((prev) =>
+      prev.map((n) =>
+        scopeTenant === 'all' || n.tenant_id === scopeTenant || n.tenant_id === 'all'
+          ? { ...n, is_read: true }
+          : n
+      )
+    )
+    try {
+      await api.markAllNotificationsRead(scopeTenant)
+      showToast('Marked notifications as read')
+    } catch {
+      showToast('Updated notification states locally', 'warning')
+    }
+  }
+
+  const handleLoginSuccess = async (user, res) => {
+    if (res?.token) {
+      setAuthToken(res.token)
+    }
     setCurrentUser(user)
     localStorage.setItem('tp_user', JSON.stringify(user))
     if (user?.role === 'candidate') {
       switchRole('candidate')
-    } else if (user?.tenant_id === 'govt_polytechnic') {
+    } else if (user?.role === 'hr_recruiter' && user?.tenant_id === 'govt_polytechnic') {
       switchRole('institution')
     } else {
       switchRole('hr')
     }
     showToast(`Signed in as ${user.name}`)
+    await refreshData({ silent: true })
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    setAuthToken('')
     setCurrentUser(null)
     localStorage.removeItem('tp_user')
-    showToast('Signed out to demo mode')
+    setCandidates([])
+    setEvaluations([])
+    setLetters([])
+    setAssessments([])
+    setSessions([])
+    setNotifications([])
+    switchRole('candidate')
+    showToast('Signed out — admin views hidden')
+    await refreshData({ silent: true })
   }
 
   const dossierCandidate = useMemo(
@@ -343,6 +492,13 @@ export default function App() {
         : null,
     [letters, dossierCandidate]
   )
+  const dossierSession = useMemo(
+    () =>
+      dossierCandidate
+        ? sessions.find((s) => s.candidate_id === dossierCandidate.candidate_id) || null
+        : null,
+    [sessions, dossierCandidate]
+  )
   const dossierJob = useMemo(
     () =>
       dossierCandidate
@@ -351,22 +507,45 @@ export default function App() {
     [openings, dossierCandidate]
   )
 
-  const navItems = NAV_CONFIG[role] || NAV_CONFIG.hr
+  // Hide HR/Admin views cleanly unless authenticated as HR, Interviewer, or Admin (or true offline demo)
+  const hasAuthenticatedStaff = Boolean(
+    currentUser &&
+      ['hr_recruiter', 'admin', 'interviewer'].includes(currentUser.role) &&
+      (dataMode === 'fallback' || Boolean(getAuthToken()))
+  )
+  const effectiveRole =
+    dataMode === 'fallback' && !currentUser
+      ? role
+      : hasAuthenticatedStaff
+      ? role
+      : 'candidate'
+
+  const navItems = NAV_CONFIG[effectiveRole] || NAV_CONFIG.candidate
   const activeProfile = useMemo(() => {
-    const fallback = DEFAULT_PROFILE_BY_ROLE[role]
-    if (currentUser && ((role === 'candidate' && currentUser.role === 'candidate') || (role !== 'candidate' && currentUser.role !== 'candidate'))) {
+    const fallback = DEFAULT_PROFILE_BY_ROLE[effectiveRole]
+    if (currentUser && ((effectiveRole === 'candidate' && currentUser.role === 'candidate') || (effectiveRole !== 'candidate' && currentUser.role !== 'candidate'))) {
       return {
         initials: getInitials(currentUser.name),
         name: currentUser.name,
-        roleLabel: currentUser.role === 'candidate' ? 'Candidate' : currentUser.tenant_id === 'govt_polytechnic' ? 'TPO / Lead' : 'HR Lead',
+        roleLabel: currentUser.role === 'candidate' ? 'Candidate' : currentUser.role === 'admin' ? 'System Admin' : currentUser.tenant_id === 'govt_polytechnic' ? 'TPO / Lead' : 'HR Lead',
         bg: fallback.bg,
         fg: fallback.fg,
       }
     }
+    if (dataMode !== 'fallback' && !currentUser) {
+      return {
+        initials: 'TP',
+        name: 'Guest Preview',
+        roleLabel: 'Sign In',
+        bg: '#e2e8f0',
+        fg: '#334155',
+      }
+    }
     return fallback
-  }, [role, currentUser])
+  }, [effectiveRole, currentUser, dataMode])
 
-  const unreadAlertsCount = candidates.length + evaluations.length
+  const unreadPersisted = notifications.filter((n) => !n.is_read).length
+  const unreadAlertsCount = notifications.length > 0 ? unreadPersisted : candidates.length + evaluations.length
 
   return (
     <div className="app-container">
@@ -463,9 +642,9 @@ export default function App() {
             <input
               type="text"
               placeholder={
-                role === 'hr'
+                effectiveRole === 'hr'
                   ? 'Search candidates, jobs, or skills...'
-                  : role === 'candidate'
+                  : effectiveRole === 'candidate'
                   ? 'Search jobs, departments, or skills...'
                   : 'Search drives or applicants...'
               }
@@ -475,29 +654,45 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            <div className="role-switcher-pill">
+            {(hasAuthenticatedStaff || (dataMode === 'fallback' && !currentUser)) ? (
+              <div className="role-switcher-pill">
+                <button
+                  type="button"
+                  className={`role-tab-btn ${effectiveRole === 'hr' ? 'active' : ''}`}
+                  onClick={() => switchRole('hr')}
+                >
+                  👔 HR Manager
+                </button>
+                <button
+                  type="button"
+                  className={`role-tab-btn ${effectiveRole === 'candidate' ? 'active' : ''}`}
+                  onClick={() => switchRole('candidate')}
+                >
+                  🎓 Candidate
+                </button>
+                <button
+                  type="button"
+                  className={`role-tab-btn ${effectiveRole === 'institution' ? 'active' : ''}`}
+                  onClick={() => switchRole('institution')}
+                >
+                  🏛️ Institution
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                className={`role-tab-btn ${role === 'hr' ? 'active' : ''}`}
-                onClick={() => switchRole('hr')}
+                className="secondary-action-btn"
+                style={{ fontSize: 12.5, padding: '7px 12px' }}
+                onClick={() => setAuthModalOpen(true)}
               >
-                👔 HR Manager
+                <Icons.LogIn size={14} />
+                <span>
+                  {currentUser
+                    ? import.meta.env.DEV ? 'Workspace & Demo Roles' : 'Account & Session'
+                    : import.meta.env.DEV ? 'Sign In / 1-Click Demo Roles' : 'Sign In / Register'}
+                </span>
               </button>
-              <button
-                type="button"
-                className={`role-tab-btn ${role === 'candidate' ? 'active' : ''}`}
-                onClick={() => switchRole('candidate')}
-              >
-                🎓 Candidate
-              </button>
-              <button
-                type="button"
-                className={`role-tab-btn ${role === 'institution' ? 'active' : ''}`}
-                onClick={() => switchRole('institution')}
-              >
-                🏛️ Institution
-              </button>
-            </div>
+            )}
 
             <button
               type="button"
@@ -518,16 +713,6 @@ export default function App() {
               <Icons.Bell size={18} />
               {unreadAlertsCount > 0 && <div className="badge-dot" />}
             </button>
-
-            {role === 'institution' && (
-              <button
-                type="button"
-                className="primary-action-btn"
-                onClick={() => setPostJobOpen(true)}
-              >
-                <Icons.Plus size={16} /> Post New Job
-              </button>
-            )}
 
             <div
               className="user-profile-badge"
@@ -554,7 +739,24 @@ export default function App() {
         </header>
 
         <main className="dashboard-content">
-          {role === 'hr' && (
+          {dataMode === 'live' && !currentUser && (
+            <div className="blind-mode-banner" style={{ marginBottom: 16 }}>
+              <span>
+                <strong>Enterprise Security Active:</strong> API routes enforce JWT authentication and Tenant Row-Level Security (RLS). Browse public openings below or click <strong>{import.meta.env.DEV ? 'Sign In / 1-Click Demo Roles' : 'Sign In / Register'}</strong> to access HR, Institution, Admin, or Candidate portals.
+              </span>
+              <button
+                type="button"
+                className="primary-action-btn"
+                style={{ padding: '7px 14px', fontSize: 12.5 }}
+                onClick={() => setAuthModalOpen(true)}
+              >
+                <Icons.LogIn size={14} />
+                <span>{import.meta.env.DEV ? 'Sign In / Demo Roles' : 'Sign In'}</span>
+              </button>
+            </div>
+          )}
+
+          {effectiveRole === 'hr' && (
             <HRView
               activeNav={activeNav}
               setActiveNav={setActiveNav}
@@ -563,14 +765,21 @@ export default function App() {
               candidates={candidates}
               evaluations={evaluations}
               letters={letters}
+              sessions={sessions}
+              notifications={notifications}
               tenantFilter={tenantFilter}
               setTenantFilter={setTenantFilter}
               onOpenPostJob={() => setPostJobOpen(true)}
               onToggleOpeningStatus={handleToggleOpeningStatus}
+              onOpenBlueprint={(job) => setBlueprintOpening(job)}
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onQuickStatusChange={handleQuickStatusChange}
               onSaveApplication={handleSaveApplication}
+              onBulkSubmitCandidates={handleBulkSaveApplications}
               onSaveEvaluation={handleSaveEvaluation}
+              onSaveSession={handleSaveSession}
+              onMarkNotificationRead={handleMarkNotificationRead}
+              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
               showToast={showToast}
               theme={theme}
               toggleTheme={toggleTheme}
@@ -578,10 +787,11 @@ export default function App() {
               dataMode={dataMode}
               onRefreshData={() => refreshData()}
               onOpenAuth={() => setAuthModalOpen(true)}
+              currentUser={currentUser}
             />
           )}
 
-          {role === 'candidate' && (
+          {effectiveRole === 'candidate' && (
             <CandidateView
               activeNav={activeNav}
               setActiveNav={setActiveNav}
@@ -590,11 +800,18 @@ export default function App() {
               candidates={candidates}
               evaluations={evaluations}
               letters={letters}
+              assessments={assessments}
+              sessions={sessions}
+              notifications={notifications}
               currentUser={currentUser}
               onOpenApplyJob={(job) => setApplyJobTarget(job)}
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onSaveApplication={handleSaveApplication}
               onSaveEvaluation={handleSaveEvaluation}
+              onSaveAssessment={handleSaveAssessment}
+              onSaveSession={handleSaveSession}
+              onRefreshData={() => refreshData({ silent: true })}
+              onMarkNotificationRead={handleMarkNotificationRead}
               showToast={showToast}
               theme={theme}
               toggleTheme={toggleTheme}
@@ -603,7 +820,7 @@ export default function App() {
             />
           )}
 
-          {role === 'institution' && (
+          {effectiveRole === 'institution' && (
             <InstitutionView
               activeNav={activeNav}
               setActiveNav={setActiveNav}
@@ -615,6 +832,7 @@ export default function App() {
               onCreateOpening={handleCreateOpening}
               onToggleOpeningStatus={handleToggleOpeningStatus}
               onOpenPostJob={() => setPostJobOpen(true)}
+              onOpenBlueprint={(job) => setBlueprintOpening(job)}
               onOpenDossier={(cand) => setDossierCandidateId(cand.candidate_id)}
               onQuickStatusChange={handleQuickStatusChange}
               showToast={showToast}
@@ -624,6 +842,7 @@ export default function App() {
               dataMode={dataMode}
               onRefreshData={() => refreshData()}
               onOpenAuth={() => setAuthModalOpen(true)}
+              currentUser={currentUser}
             />
           )}
         </main>
@@ -635,7 +854,7 @@ export default function App() {
         onClose={() => setPostJobOpen(false)}
         onSubmit={handleCreateOpening}
         defaultTenant={
-          role === 'institution'
+          effectiveRole === 'institution'
             ? 'govt_polytechnic'
             : tenantFilter === 'apex_systems'
             ? 'apex_systems'
@@ -655,8 +874,10 @@ export default function App() {
         isOpen={Boolean(dossierCandidate)}
         onClose={() => setDossierCandidateId('')}
         candidate={dossierCandidate}
+        candidates={candidates}
         evaluation={dossierEvaluation}
         letter={dossierLetter}
+        session={dossierSession}
         job={dossierJob}
         onStatusChange={handleQuickStatusChange}
         onIssueLetter={handleIssueLetter}
@@ -668,6 +889,13 @@ export default function App() {
         currentUser={currentUser}
         onLoginSuccess={handleLoginSuccess}
         onLogout={handleLogout}
+      />
+
+      <InterviewBlueprintModal
+        isOpen={Boolean(blueprintOpening)}
+        opening={blueprintOpening}
+        onClose={() => setBlueprintOpening(null)}
+        onSave={handleSaveBlueprint}
       />
     </div>
   )

@@ -40,13 +40,13 @@ const TENANT_FILTERS = [
 const DONUT_GROUPS = [
   {
     key: 'new',
-    label: 'Applied & Screening',
+    label: 'Applied',
     color: '#6366f1',
     match: (c) => c.status === 'applied' || c.status === 'screening',
   },
   {
     key: 'interview',
-    label: 'Scheduled & Eval',
+    label: 'In Review',
     color: '#06b6d4',
     match: (c) => c.status === 'interview_scheduled' || c.status === 'evaluated',
   },
@@ -86,14 +86,21 @@ export function HRView({
   candidates = [],
   evaluations = [],
   letters = [],
+  sessions = [],
+  notifications = [],
   tenantFilter = 'all',
   setTenantFilter,
   onOpenPostJob,
   onToggleOpeningStatus,
+  onOpenBlueprint,
   onOpenDossier,
   onQuickStatusChange,
   onSaveApplication,
+  onBulkSubmitCandidates,
   onSaveEvaluation,
+  onSaveSession,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   showToast,
   theme,
   toggleTheme,
@@ -101,6 +108,7 @@ export function HRView({
   dataMode,
   onRefreshData,
   onOpenAuth,
+  currentUser = null,
 }) {
   const [jobStatusFilter, setJobStatusFilter] = useState('all')
   const [candStatusFilter, setCandStatusFilter] = useState('all')
@@ -456,22 +464,40 @@ export function HRView({
                     </div>
                   </div>
 
-                  <div className="card-header-row" style={{ marginBottom: 0, paddingTop: 4 }}>
-                    <span className="form-hint">Switch Status:</span>
-                    <div className="status-actions-row">
-                      {OPENING_STATUS_OPTIONS.map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          className={`status-action-pill ${st} ${job.status === st ? 'active' : ''}`}
-                          disabled={busyId === job.opening_id || job.status === st}
-                          onClick={() => handleOpeningStatusChange(job.opening_id, st)}
-                        >
-                          {job.status === st && <Icons.Check size={12} />}
-                          <span>{st}</span>
-                        </button>
-                      ))}
+                  <div className="blueprint-role-pill-row">
+                    <span>Difficulty: <strong>{(job.interview_blueprint?.difficulty_level || 'intermediate').replace('_', ' ')}</strong></span>
+                    <span>Mode: <strong>{(job.interview_blueprint?.source_mode || 'hybrid').replace('_', ' ')}</strong></span>
+                    <span>Cutoff: <strong>{job.interview_blueprint?.pass_cutoff_pct ?? 85}%</strong></span>
+                    <span>Baselines: <strong>{job.interview_blueprint?.question_bank?.length || 0} Qs</strong></span>
+                  </div>
+
+                  <div className="card-header-row" style={{ marginBottom: 0, paddingTop: 4, flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="form-hint">Switch Status:</span>
+                      <div className="status-actions-row">
+                        {OPENING_STATUS_OPTIONS.map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            className={`status-action-pill ${st} ${job.status === st ? 'active' : ''}`}
+                            disabled={busyId === job.opening_id || job.status === st}
+                            onClick={() => handleOpeningStatusChange(job.opening_id, st)}
+                          >
+                            {job.status === st && <Icons.Check size={12} />}
+                            <span>{st}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className="secondary-action-btn"
+                      style={{ padding: '6px 12px', fontSize: 12 }}
+                      onClick={() => onOpenBlueprint?.(job)}
+                    >
+                      <Icons.Sparkles size={13} />
+                      <span>Blueprint & Questions</span>
+                    </button>
                   </div>
                 </div>
               )
@@ -648,6 +674,7 @@ export function HRView({
       <AtsScannerPanel
         openings={openings}
         onSubmitCandidate={onSaveApplication}
+        onBulkSubmitCandidates={onBulkSubmitCandidates}
         showToast={showToast}
       />
     )
@@ -658,7 +685,11 @@ export function HRView({
       <InterviewStudioPanel
         candidates={filteredCandidates}
         openings={openings}
+        sessions={sessions}
         onSaveEvaluation={onSaveEvaluation}
+        onSaveSession={onSaveSession}
+        onRefreshData={onRefreshData}
+        onOpenBlueprint={onOpenBlueprint}
         showToast={showToast}
       />
     )
@@ -671,6 +702,7 @@ export function HRView({
         openings={openings}
         evaluations={tenantEvaluations}
         letters={tenantLetters}
+        sessions={sessions}
         onOpenDossier={onOpenDossier}
         showToast={showToast}
       />
@@ -786,9 +818,14 @@ export function HRView({
         title="HR Notifications & Activity Feed"
         subtitle={`Live events for ${getTenantShort(tenantFilter)} across applications, AI evaluations, and sealed letters.`}
         items={activityItems}
+        notifications={toArray(notifications).filter(
+          (n) => tenantFilter === 'all' || n.tenant_id === tenantFilter || n.tenant_id === 'all'
+        )}
         candidates={filteredCandidates}
         onOpenDossier={onOpenDossier}
         onRefreshData={onRefreshData}
+        onMarkNotificationRead={onMarkNotificationRead}
+        onMarkAllNotificationsRead={() => onMarkAllNotificationsRead?.(tenantFilter)}
       />
     )
   }
@@ -804,6 +841,7 @@ export function HRView({
         dataMode={dataMode}
         onRefreshData={onRefreshData}
         onOpenAuth={onOpenAuth}
+        currentUser={currentUser}
         scopeBadge={<TenantBadge tenantId={tenantFilter === 'all' ? 'apex_systems' : tenantFilter} />}
       />
     )
