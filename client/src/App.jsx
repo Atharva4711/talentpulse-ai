@@ -532,8 +532,17 @@ export default function App() {
         fg: fallback.fg,
       }
     }
+    if (dataMode !== 'fallback' && !currentUser) {
+      return {
+        initials: 'TP',
+        name: 'Guest Preview',
+        roleLabel: 'Sign In',
+        bg: '#e2e8f0',
+        fg: '#334155',
+      }
+    }
     return fallback
-  }, [effectiveRole, currentUser])
+  }, [effectiveRole, currentUser, dataMode])
 
   const unreadPersisted = notifications.filter((n) => !n.is_read).length
   const unreadAlertsCount = notifications.length > 0 ? unreadPersisted : candidates.length + evaluations.length
@@ -704,16 +713,6 @@ export default function App() {
               <Icons.Bell size={18} />
               {unreadAlertsCount > 0 && <div className="badge-dot" />}
             </button>
-
-            {effectiveRole === 'institution' && (
-              <button
-                type="button"
-                className="primary-action-btn"
-                onClick={() => setPostJobOpen(true)}
-              >
-                <Icons.Plus size={16} /> Post New Job
-              </button>
-            )}
 
             <div
               className="user-profile-badge"

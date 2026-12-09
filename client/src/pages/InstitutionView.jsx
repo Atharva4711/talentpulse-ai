@@ -1103,7 +1103,7 @@ export function InstitutionView({
         />
       </div>
 
-      <div className="grid-bottom">
+      <div className="grid-institution-bottom">
         <div className="content-card">
           <div className="card-header-row">
             <span className="card-title">Recent Job Postings</span>
