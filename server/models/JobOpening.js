@@ -48,6 +48,60 @@ const JobOpeningSchema = new mongoose.Schema({
     enum: ['active', 'closed', 'draft'],
     default: 'active',
     index: true
+  },
+  interview_blueprint: {
+    difficulty_level: {
+      type: String,
+      enum: ['foundation', 'intermediate', 'senior_hard', 'adaptive_ladder'],
+      default: 'intermediate'
+    },
+    source_mode: {
+      type: String,
+      enum: ['auto', 'custom_bank', 'hybrid'],
+      default: 'hybrid'
+    },
+    strictness: {
+      type: String,
+      enum: ['lenient', 'balanced', 'strict'],
+      default: 'balanced'
+    },
+    pass_cutoff_pct: {
+      type: Number,
+      default: 85,
+      min: 40,
+      max: 98
+    },
+    min_integrity_pct: {
+      type: Number,
+      default: 80,
+      min: 40,
+      max: 100
+    },
+    subjects: {
+      type: [{
+        name: { type: String, trim: true, required: true },
+        weight: { type: Number, default: 25, min: 1, max: 100 }
+      }],
+      default: []
+    },
+    question_bank: {
+      type: [{
+        question_id: { type: String, trim: true, required: true },
+        stage: { type: Number, min: 1, max: 4, default: 2 },
+        subject: { type: String, trim: true, default: 'General' },
+        difficulty: {
+          type: String,
+          enum: ['foundation', 'intermediate', 'senior_hard', 'adaptive_ladder'],
+          default: 'intermediate'
+        },
+        question: { type: String, trim: true, required: true },
+        model_answer: { type: String, trim: true, default: '' },
+        must_hit_concepts: { type: [String], default: [] },
+        red_flag_pitfalls: { type: [String], default: [] },
+        weight: { type: Number, default: 25, min: 5, max: 100 }
+      }],
+      default: []
+    }
   }
 }, {
   timestamps: true
