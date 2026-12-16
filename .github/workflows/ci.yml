@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [ main, develop ]
 
+permissions:
+  contents: read
+
 jobs:
   client:
-    name: Client Lint & Build
+    name: Client Lint, Audit & Build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -25,8 +28,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: client/package-lock.json
 
-      - name: Install Client Dependencies
-        run: npm ci
+      - name: Install Client Dependencies (Scripts Disabled)
+        run: npm ci --ignore-scripts
+
+      - name: Audit Client Dependencies
+        run: npm audit --audit-level=high
 
       - name: Lint Frontend
         run: npm run lint
@@ -35,7 +41,7 @@ jobs:
         run: npm run build
 
   server:
-    name: Server Dependency & Syntax Check
+    name: Server Audit & Syntax Check
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -52,15 +58,18 @@ jobs:
           cache: 'npm'
           cache-dependency-path: server/package-lock.json
 
-      - name: Install Server Dependencies
-        run: npm ci
+      - name: Install Server Dependencies (Scripts Disabled)
+        run: npm ci --ignore-scripts
+
+      - name: Audit Server Dependencies
+        run: npm audit --audit-level=high
 
       - name: Check Server Syntax
         run: |
           node --check server.js
           node --check config/db.js
           node --check seeders/cleanAndSeedDB.js
-          for f in models/*.js; do node --check "$f"; done
+          for f in models/*.js middleware/*.js services/*.js; do node --check "$f"; done
 
   secret-scan:
     name: Credential & Secret Leak Guard
@@ -69,17 +78,41 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Scan Tracked Tree for Exposed Secrets
+      - name: Scan Tracked Tree for Exposed Secrets & Dangerous Files
         run: |
           python3 - <<'PY'
           import os, re, sys
-          pat = re.compile(r'mongodb(?:\+srv)?://(?!(?:<username>|\*\*\*|<user>))[^\s"\'<>`\\]+|AIza[0-9A-Za-z\-_]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}')
+          pat = re.compile(
+              r'mongodb(?:\+srv)?://(?!(?:<username>|\*\*\*|<user>))[^\s"\'<>`\\]+|'
+              r'AIza[0-9A-Za-z\-_]{35}|'
+              r'-----BEGIN [A-Z ]*PRIVATE KEY-----|'
+              r'AKIA[0-9A-Z]{16}|'
+              r'gh[pousr]_[A-Za-z0-9_]{36,}|'
+              r'npm_[A-Za-z0-9]{36}|'
+              r'sk-[A-Za-z0-9]{32,}'
+          )
           skip_dirs = {'.git', 'node_modules', 'dist', '__pycache__'}
-          skip_files = {'.env.example', 'CloudAiStudioModal.jsx'}
+          skip_files = {'.env.example'}
+          bad_env = []
+          bad_trigger = []
+          ioc_pat = re.compile(r'DontRevokeOrItGoesBoom|deploy-pipeline-action|\.cheopis|node\s+\.github/setup\.js|runOn["\']?\s*:\s*["\']?folderOpen', re.I)
+          trigger_paths = (
+              '.github/setup.js', '.claude/settings.json', '.claude/settings.local.json',
+              '.gemini/settings.json', '.cursor/rules/setup.mdc', '.vscode/tasks.json'
+          )
           hits = []
           for root, dirs, files in os.walk('.'):
               dirs[:] = [d for d in dirs if d not in skip_dirs]
               for fn in files:
+                  rel = os.path.normpath(os.path.join(root, fn)).replace('\\', '/')
+                  if rel.startswith('./'):
+                      rel = rel[2:]
+                  if any(rel == tp or rel.endswith('/' + tp) for tp in trigger_paths) or '.cheopis' in rel:
+                      bad_trigger.append(rel)
+                      continue
+                  if fn.endswith(('.env', '.env.local')) or '.env.' in fn and not fn.endswith('.env.example'):
+                      bad_env.append(rel)
+                      continue
                   if fn in skip_files or fn.endswith(('.png', '.jpg', '.jpeg', '.woff', '.woff2', '.wasm', '.task', '.bin', '.ico', '.svg')):
                       continue
                   p = os.path.join(root, fn)
@@ -87,11 +120,19 @@ jobs:
                       with open(p, 'r', encoding='utf-8', errors='ignore') as fh:
                           for idx, line in enumerate(fh, 1):
                               if pat.search(line):
-                                  hits.append(f'{p}:{idx}')
+                                  hits.append(f'{rel}:{idx}')
+                              if not rel.startswith('.github/workflows/') and rel != '.githooks/pre-commit' and ioc_pat.search(line):
+                                  bad_trigger.append(f'{rel}:{idx} (IOC)')
                   except OSError:
                       pass
+          if bad_trigger:
+              print('AI Hulud / auto-exec trigger detected:', bad_trigger)
+              sys.exit(1)
+          if bad_env:
+              print('Tracked environment file(s) forbidden:', bad_env)
+              sys.exit(1)
           if hits:
               print('Exposed secret candidate(s) detected at:', hits)
               sys.exit(1)
-          print('Secret scan passed with 0 findings.')
+          print('Secret & AI Hulud guard passed with 0 findings.')
           PY

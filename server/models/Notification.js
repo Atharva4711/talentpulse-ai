@@ -49,5 +49,7 @@ const NotificationSchema = new mongoose.Schema({
 });
 
 NotificationSchema.index({ tenant_id: 1, is_read: 1, createdAt: -1 });
+NotificationSchema.index({ tenant_id: 1, target_role: 1, is_read: 1, createdAt: -1 });
+NotificationSchema.index({ tenant_id: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Notification', NotificationSchema);

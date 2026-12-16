@@ -1222,6 +1222,8 @@ function CandidateDossierContent({
                           <img
                             src={v.snapshot_data}
                             alt="Violation snapshot"
+                            loading="lazy"
+                            decoding="async"
                             style={{ width: 64, height: 36, borderRadius: 6, objectFit: 'cover' }}
                           />
                         )}

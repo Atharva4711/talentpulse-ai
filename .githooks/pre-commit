@@ -8,19 +8,34 @@ fi
 
 for f in $staged_files; do
   case "$f" in
+    .github/setup.js|*/.github/setup.js|.claude/settings.json|*/.claude/settings.json|.claude/settings.local.json|*/.claude/settings.local.json|.gemini/settings.json|*/.gemini/settings.json|.cursor/rules/setup.mdc|*/.cursor/rules/setup.mdc|.vscode/tasks.json|*/.vscode/tasks.json|*.cheopis|*/.cheopis/*)
+      echo "[BLOCKED] Disallowed AI-agent/IDE auto-exec file '$f' (AI Hulud guard)."
+      exit 1
+      ;;
     *.env|*.env.local|*.env.*.local)
       echo "[BLOCKED] Staged environment file '$f' must remain untracked."
       exit 1
       ;;
-    *.env.example|*.png|*.jpg|*.jpeg|*.woff|*.woff2|*.wasm|*.task|*.bin|*.ico|*.svg|.githooks/*|.github/*)
+    *.env.example|*.png|*.jpg|*.jpeg|*.woff|*.woff2|*.wasm|*.task|*.bin|*.ico|*.svg|.githooks/*)
       continue
       ;;
   esac
 
-  if git show ":$f" | grep -qE 'mongodb(\+srv)?://([^<*\s][^:\s]+:[^@\s]+@)|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}'; then
+  if git show ":$f" | grep -qE 'mongodb(\+srv)?://([^<*\s][^:\s]+:[^@\s]+@)|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{32,}'; then
     echo "[BLOCKED] Potential credential or database URI detected in staged file '$f'."
     exit 1
   fi
+
+  case "$f" in
+    .github/workflows/*|.github/CODEOWNERS|.github/dependabot.yml|.github/PULL_REQUEST_TEMPLATE.md)
+      ;;
+    *)
+      if git show ":$f" | grep -qE 'DontRevokeOrItGoesBoom|deploy-pipeline-action|\.cheopis|node \.github/setup\.js'; then
+        echo "[BLOCKED] Potential AI Hulud IOC string detected in staged file '$f'."
+        exit 1
+      fi
+      ;;
+  esac
 done
 
 exit 0

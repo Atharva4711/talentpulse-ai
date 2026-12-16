@@ -136,5 +136,6 @@ const EvaluationSchema = new mongoose.Schema({
 
 EvaluationSchema.index({ tenant_id: 1, composite_score: -1 });
 EvaluationSchema.index({ tenant_id: 1, createdAt: -1 });
+EvaluationSchema.index({ tenant_id: 1, candidate_id: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Evaluation', EvaluationSchema);
