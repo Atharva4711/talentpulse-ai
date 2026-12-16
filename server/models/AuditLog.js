@@ -59,5 +59,7 @@ const AuditLogSchema = new mongoose.Schema({
 });
 
 AuditLogSchema.index({ tenant_id: 1, createdAt: -1 });
+AuditLogSchema.index({ tenant_id: 1, action: 1, createdAt: -1 });
+AuditLogSchema.index({ tenant_id: 1, severity: 1, createdAt: -1 });
 
 module.exports = mongoose.model('AuditLog', AuditLogSchema);

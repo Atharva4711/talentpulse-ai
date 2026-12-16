@@ -160,5 +160,8 @@ const InterviewSessionSchema = new mongoose.Schema({
 });
 
 InterviewSessionSchema.index({ tenant_id: 1, status: 1, createdAt: -1 });
+InterviewSessionSchema.index({ candidate_id: 1, createdAt: -1 });
+InterviewSessionSchema.index({ tenant_id: 1, candidate_id: 1, createdAt: -1 });
+InterviewSessionSchema.index({ tenant_id: 1, createdAt: -1 });
 
 module.exports = mongoose.model('InterviewSession', InterviewSessionSchema);

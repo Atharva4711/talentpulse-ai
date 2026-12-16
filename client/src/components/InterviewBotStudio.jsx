@@ -1267,6 +1267,8 @@ export function InterviewBotStudio({
                         <img
                           src={v.snapshot_data}
                           alt="Flagged snapshot"
+                          loading="lazy"
+                          decoding="async"
                           style={{ width: 48, height: 27, borderRadius: 4, objectFit: 'cover' }}
                         />
                       )}

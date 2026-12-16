@@ -1,18 +1,19 @@
 # ==============================================================================
 # TalentPulse AI — Team Ownership Policy
-# Project Leads & Backend Architects: Atharva Teli & Viraj
-# Frontend Developers: Vivek & Shaurya
+# Uses exact GitHub usernames so branch-protection CODEOWNERS checks actually match.
 # ==============================================================================
 
 # Global Project Leads
-* @AtharvaTeli @Viraj
+* @Atharva4711 @virajasawle13-coder
 
 # Backend & Database Architecture
-/server/ @AtharvaTeli @Viraj
+/server/ @Atharva4711 @virajasawle13-coder
 
 # Frontend UI & Client Application
-/client/ @Vivek @Shaurya
+/client/ @Vivek-Bhute @shauryagaikwad079-art
 
-# CI/CD Workflows & Git Policies
-/.github/ @AtharvaTeli @Viraj
-/.githooks/ @AtharvaTeli @Viraj
+# CI/CD Workflows, Git Hooks & Dependency Policies
+/.github/ @Atharva4711 @virajasawle13-coder
+/.githooks/ @Atharva4711 @virajasawle13-coder
+/client/.npmrc @Atharva4711 @virajasawle13-coder
+/server/.npmrc @Atharva4711 @virajasawle13-coder

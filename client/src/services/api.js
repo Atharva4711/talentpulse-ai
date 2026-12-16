@@ -17,6 +17,61 @@ import {
 const BASE_URL = '/api';
 const DEFAULT_TIMEOUT_MS = 5000;
 const AUTH_TOKEN_KEY = 'tp_auth_token';
+const PUBLIC_OPENINGS_CACHE_PREFIX = 'tp_pub_openings:';
+const PUBLIC_OPENINGS_TTL_MS = 60_000;
+const publicOpeningsMemoryCache = new Map();
+
+export function invalidatePublicOpeningsCache() {
+  publicOpeningsMemoryCache.clear();
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const keysToRemove = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key && key.startsWith(PUBLIC_OPENINGS_CACHE_PREFIX)) keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) window.sessionStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readPublicOpeningsCache(cacheKey) {
+  const now = Date.now();
+  const mem = publicOpeningsMemoryCache.get(cacheKey);
+  if (mem && now < mem.expiresAt && Array.isArray(mem.data)) {
+    return mem.data;
+  }
+  if (mem) publicOpeningsMemoryCache.delete(cacheKey);
+
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && now < parsed.expiresAt && Array.isArray(parsed.data)) {
+      publicOpeningsMemoryCache.set(cacheKey, parsed);
+      return parsed.data;
+    }
+    window.sessionStorage.removeItem(cacheKey);
+  } catch {
+    // ignore malformed cache entries
+  }
+  return null;
+}
+
+function writePublicOpeningsCache(cacheKey, data) {
+  if (!Array.isArray(data)) return;
+  const entry = { data, expiresAt: Date.now() + PUBLIC_OPENINGS_TTL_MS };
+  publicOpeningsMemoryCache.set(cacheKey, entry);
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(cacheKey, JSON.stringify(entry));
+    }
+  } catch {
+    // ignore quota errors
+  }
+}
 
 export function getAuthToken() {
   try {
@@ -30,8 +85,12 @@ export function setAuthToken(token = '') {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     const clean = typeof token === 'string' ? token.trim() : '';
-    if (!clean) window.localStorage.removeItem(AUTH_TOKEN_KEY);
-    else window.localStorage.setItem(AUTH_TOKEN_KEY, clean);
+    if (!clean) {
+      window.localStorage.removeItem(AUTH_TOKEN_KEY);
+      invalidatePublicOpeningsCache();
+    } else {
+      window.localStorage.setItem(AUTH_TOKEN_KEY, clean);
+    }
   } catch {
     // ignore storage errors
   }
@@ -167,9 +226,17 @@ export const api = {
   },
 
   /** Job Openings */
-  async getPublicOpenings(filters = {}) {
-    const res = await request(`/openings/public${buildQuery(filters)}`);
-    return unwrapArray(res);
+  async getPublicOpenings(filters = {}, { bypassCache = false } = {}) {
+    const qs = buildQuery(filters);
+    const cacheKey = `${PUBLIC_OPENINGS_CACHE_PREFIX}${qs || 'all'}`;
+    if (!bypassCache) {
+      const cached = readPublicOpeningsCache(cacheKey);
+      if (cached) return cached;
+    }
+    const res = await request(`/openings/public${qs}`);
+    const data = unwrapArray(res);
+    writePublicOpeningsCache(cacheKey, data);
+    return data;
   },
 
   async getOpenings(filters = {}) {
@@ -182,6 +249,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+    invalidatePublicOpeningsCache();
     return unwrapData(res);
   },
 
@@ -190,6 +258,7 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload)
     });
+    invalidatePublicOpeningsCache();
     return unwrapData(res);
   },
 
@@ -198,6 +267,7 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ interview_blueprint: blueprint })
     });
+    invalidatePublicOpeningsCache();
     return unwrapData(res);
   },
 
@@ -473,15 +543,24 @@ export async function loadPlatformData() {
   const candidates =
     candidatesRes.status === 'fulfilled' ? candidatesRes.value : [];
 
+  const isLegacyMissingRoute = (result) =>
+    result.status === 'rejected' &&
+    result.reason instanceof ApiError &&
+    (result.reason.status === 404 || result.reason.status === 405);
+
   const evaluations =
     evaluationsRes.status === 'fulfilled'
       ? evaluationsRes.value
-      : await hydratePerCandidate(candidates, api.getEvaluationByCandidate);
+      : isLegacyMissingRoute(evaluationsRes)
+        ? await hydratePerCandidate(candidates, api.getEvaluationByCandidate)
+        : [];
 
   const letters =
     lettersRes.status === 'fulfilled'
       ? lettersRes.value
-      : await hydratePerCandidate(candidates, api.getLetterByCandidate);
+      : isLegacyMissingRoute(lettersRes)
+        ? await hydratePerCandidate(candidates, api.getLetterByCandidate)
+        : [];
 
   return {
     mode: 'live',
