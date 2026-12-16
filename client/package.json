@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",
-    "mammoth": "^1.13.0",
+    "mammoth": "^1.13.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
