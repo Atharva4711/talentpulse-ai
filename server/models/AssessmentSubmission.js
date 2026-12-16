@@ -80,5 +80,7 @@ const AssessmentSubmissionSchema = new mongoose.Schema({
 });
 
 AssessmentSubmissionSchema.index({ tenant_id: 1, candidate_id: 1, createdAt: -1 });
+AssessmentSubmissionSchema.index({ tenant_id: 1, createdAt: -1 });
+AssessmentSubmissionSchema.index({ candidate_id: 1, createdAt: -1 });
 
 module.exports = mongoose.model('AssessmentSubmission', AssessmentSubmissionSchema);

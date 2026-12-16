@@ -207,23 +207,29 @@ export default function App() {
   }
 
   const handleToggleOpeningStatus = async (openingId, nextStatus) => {
+    const prevOpenings = openings
+    setOpenings((prev) =>
+      prev.map((o) => (o.opening_id === openingId ? { ...o, status: nextStatus } : o))
+    )
     try {
       const updated = await api.updateOpening(openingId, { status: nextStatus })
       setOpenings((prev) => prev.map((o) => (o.opening_id === openingId ? updated : o)))
       showToast(`Job ${openingId} marked as ${nextStatus}`)
     } catch (err) {
       if (dataMode === 'fallback' || err?.status === 0) {
-        setOpenings((prev) =>
-          prev.map((o) => (o.opening_id === openingId ? { ...o, status: nextStatus } : o))
-        )
         showToast(`Job ${openingId} updated locally (${nextStatus})`, 'warning')
         return
       }
+      setOpenings(prevOpenings)
       showToast(err.message || 'Failed to update job status', 'error')
     }
   }
 
   const handleSaveBlueprint = async (openingId, blueprint) => {
+    const prevOpenings = openings
+    setOpenings((prev) =>
+      prev.map((o) => (o.opening_id === openingId ? { ...o, interview_blueprint: blueprint } : o))
+    )
     try {
       const updated = await api.updateOpeningBlueprint(openingId, blueprint)
       setOpenings((prev) => prev.map((o) => (o.opening_id === openingId ? updated : o)))
@@ -231,12 +237,10 @@ export default function App() {
       return updated
     } catch (err) {
       if (dataMode === 'fallback' || err?.status === 0) {
-        setOpenings((prev) =>
-          prev.map((o) => (o.opening_id === openingId ? { ...o, interview_blueprint: blueprint } : o))
-        )
         showToast(`Updated blueprint locally in demo mode`, 'warning')
         return { opening_id: openingId, interview_blueprint: blueprint }
       }
+      setOpenings(prevOpenings)
       showToast(err.message || 'Failed to save interview blueprint', 'error')
       throw err
     }
@@ -297,6 +301,10 @@ export default function App() {
   }
 
   const handleQuickStatusChange = async (candidateId, nextStatus) => {
+    const prevCandidates = candidates
+    setCandidates((prev) =>
+      prev.map((c) => (c.candidate_id === candidateId ? { ...c, status: nextStatus } : c))
+    )
     try {
       const updated = await api.updateCandidateStatus(candidateId, nextStatus)
       setCandidates((prev) =>
@@ -305,12 +313,10 @@ export default function App() {
       showToast(`Updated ${updated.full_name} → ${nextStatus}`)
     } catch (err) {
       if (dataMode === 'fallback' || err?.status === 0) {
-        setCandidates((prev) =>
-          prev.map((c) => (c.candidate_id === candidateId ? { ...c, status: nextStatus } : c))
-        )
         showToast(`Candidate ${candidateId} updated locally → ${nextStatus}`, 'warning')
         return
       }
+      setCandidates(prevCandidates)
       showToast(err.message || 'Failed to update candidate status', 'error')
     }
   }
@@ -416,17 +422,22 @@ export default function App() {
   }
 
   const handleMarkNotificationRead = async (notificationId) => {
+    const prevNotifications = notifications
     setNotifications((prev) =>
       prev.map((n) => (n.notification_id === notificationId ? { ...n, is_read: true } : n))
     )
     try {
       await api.markNotificationRead(notificationId)
-    } catch {
-      // Non-blocking UI fallback
+    } catch (err) {
+      if (err?.status >= 400) {
+        setNotifications(prevNotifications)
+        showToast(err.message || 'Failed to update notification', 'error')
+      }
     }
   }
 
   const handleMarkAllNotificationsRead = async (scopeTenant = 'all') => {
+    const prevNotifications = notifications
     setNotifications((prev) =>
       prev.map((n) =>
         scopeTenant === 'all' || n.tenant_id === scopeTenant || n.tenant_id === 'all'
@@ -437,7 +448,12 @@ export default function App() {
     try {
       await api.markAllNotificationsRead(scopeTenant)
       showToast('Marked notifications as read')
-    } catch {
+    } catch (err) {
+      if (err?.status >= 400) {
+        setNotifications(prevNotifications)
+        showToast(err.message || 'Failed to mark notifications as read', 'error')
+        return
+      }
       showToast('Updated notification states locally', 'warning')
     }
   }

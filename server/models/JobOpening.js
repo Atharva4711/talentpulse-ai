@@ -107,7 +107,10 @@ const JobOpeningSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Compound index for lightning-fast multi-tenant role queries
+// Compound indexes for multi-tenant role queries and newest-first listing
 JobOpeningSchema.index({ tenant_id: 1, status: 1 });
+JobOpeningSchema.index({ status: 1, createdAt: -1 });
+JobOpeningSchema.index({ tenant_id: 1, status: 1, createdAt: -1 });
+JobOpeningSchema.index({ tenant_id: 1, createdAt: -1 });
 
 module.exports = mongoose.model('JobOpening', JobOpeningSchema);

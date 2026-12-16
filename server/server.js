@@ -33,6 +33,7 @@ const {
   issueHumanChallenge,
   verifyHumanChallenge
 } = require('./services/cryptoSeal');
+const { createTTLCache } = require('./services/ttlCache');
 const {
   analyzeResumeServer,
   verifyEvaluationScoresServer,
@@ -221,6 +222,31 @@ const signSessionJwt = (user) =>
     { algorithm: 'HS256', expiresIn: '12h' }
   );
 
+const responseCache = createTTLCache(200);
+const PUBLIC_OPENINGS_TTL_MS = 60_000;
+const PROTECTED_OPENINGS_TTL_MS = 30_000;
+const STAFF_SUMMARY_TTL_MS = 15_000;
+
+const invalidateSummary = () => {
+  responseCache.invalidatePrefix('summary:');
+};
+
+const invalidateOpeningsAndSummary = () => {
+  responseCache.invalidatePrefix('public:openings:');
+  responseCache.invalidatePrefix('openings:');
+  responseCache.invalidatePrefix('summary:');
+};
+
+const getActorCandidateIds = async (req) => {
+  if (Array.isArray(req._actorCandidateIds)) return req._actorCandidateIds;
+  const ownCands = await Candidate.find({
+    tenant_id: req.user.tenant_id,
+    email: String(req.user.email || '').toLowerCase()
+  }).select('candidate_id').lean();
+  req._actorCandidateIds = ownCands.map((c) => c.candidate_id);
+  return req._actorCandidateIds;
+};
+
 const recordNotification = async ({
   tenant_id = 'all',
   target_role = 'hr_recruiter',
@@ -240,6 +266,7 @@ const recordNotification = async ({
       category,
       is_read: false
     });
+    invalidateSummary();
   } catch (err) {
     console.warn(`[Notification] Non-blocking insert skipped: ${err.message}`);
   }
@@ -310,14 +337,28 @@ app.get('/api/openings/public', async (req, res) => {
   try {
     const filter = { status: 'active' };
     const tenantReq = trimString(req.query.tenant_id);
-    if (tenantReq && KNOWN_TENANTS.includes(tenantReq)) {
-      filter.tenant_id = tenantReq;
+    const tenantKey = tenantReq && KNOWN_TENANTS.includes(tenantReq) ? tenantReq : 'all';
+    if (tenantKey !== 'all') {
+      filter.tenant_id = tenantKey;
     }
+
+    const cacheKey = `public:openings:${tenantKey}`;
+    const cached = responseCache.get(cacheKey);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+
     const openings = await JobOpening.find(filter)
       .select('opening_id tenant_id title department description required_skills min_experience_years vacancies salary_range status interview_blueprint createdAt')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
     const sanitized = openings.map((o) => sanitizeBlueprintForCandidate(o));
-    res.json({ success: true, count: sanitized.length, data: sanitized });
+    const payload = { success: true, count: sanitized.length, data: sanitized };
+    responseCache.set(cacheKey, payload, PUBLIC_OPENINGS_TTL_MS);
+    res.setHeader('X-Cache', 'MISS');
+    res.json(payload);
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -587,6 +628,7 @@ app.post('/api/candidates/apply', publicFormLimiter, async (req, res) => {
       message: `${candidate.full_name} applied for ${opening.title} (Server ATS ${candidate.ats_score}%)`,
       category: 'application'
     });
+    invalidateSummary();
 
     res.status(201).json({ success: true, data: candidate });
   } catch (err) {
@@ -603,15 +645,27 @@ app.get('/api/openings', authenticateToken, async (req, res) => {
     const filter = {};
     if (scope.tenant) filter.tenant_id = scope.tenant;
     const statusParam = trimString(req.query.status);
-    if (statusParam && VALID_OPENING_STATUSES.includes(statusParam)) {
-      filter.status = statusParam;
+    const statusKey = statusParam && VALID_OPENING_STATUSES.includes(statusParam) ? statusParam : 'all';
+    if (statusKey !== 'all') {
+      filter.status = statusKey;
     }
 
-    const openings = await JobOpening.find(filter).sort({ createdAt: -1 });
+    const cacheKey = `openings:${scope.tenant || 'all'}:${req.user.role}:${statusKey}`;
+    const cached = responseCache.get(cacheKey);
+    res.setHeader('Cache-Control', 'private, max-age=15');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+
+    const openings = await JobOpening.find(filter).sort({ createdAt: -1 }).lean();
     const output = req.user.role === 'candidate'
       ? openings.map((o) => sanitizeBlueprintForCandidate(o))
       : openings;
-    res.json({ success: true, count: output.length, data: output });
+    const payload = { success: true, count: output.length, data: output };
+    responseCache.set(cacheKey, payload, PROTECTED_OPENINGS_TTL_MS);
+    res.setHeader('X-Cache', 'MISS');
+    res.json(payload);
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -639,6 +693,7 @@ app.post('/api/openings', authenticateToken, requireRole('hr_recruiter', 'admin'
       resource_id: opening.opening_id,
       details: { title: opening.title }
     });
+    invalidateOpeningsAndSummary();
 
     res.status(201).json({ success: true, data: opening });
   } catch (err) {
@@ -677,6 +732,7 @@ app.patch('/api/openings/:id', authenticateToken, requireRole('hr_recruiter', 'a
       resource_id: opening.opening_id,
       details: { status: opening.status }
     });
+    invalidateOpeningsAndSummary();
 
     res.json({ success: true, data: opening });
   } catch (err) {
@@ -713,6 +769,7 @@ app.patch('/api/openings/:id/blueprint', authenticateToken, requireRole('hr_recr
         questions_count: normalized.question_bank.length
       }
     });
+    invalidateOpeningsAndSummary();
 
     res.json({ success: true, data: opening });
   } catch (err) {
@@ -738,7 +795,7 @@ app.get('/api/candidates', authenticateToken, async (req, res) => {
       filter.email = String(req.user.email).toLowerCase();
     }
 
-    const candidates = await Candidate.find(filter).sort({ ats_score: -1 });
+    const candidates = await Candidate.find(filter).sort({ ats_score: -1 }).lean();
     res.json({ success: true, count: candidates.length, data: candidates });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -797,6 +854,7 @@ app.post('/api/candidates', authenticateToken, async (req, res) => {
       message: `${candidate.full_name} applied for ${candidate.opening_id} (Verified ATS ${candidate.ats_score}%)`,
       category: 'application'
     });
+    invalidateSummary();
     res.status(201).json({ success: true, data: candidate });
   } catch (err) {
     sendSafeError(res, 400, err);
@@ -809,12 +867,23 @@ app.post('/api/candidates/bulk', authenticateToken, requireRole('hr_recruiter', 
     if (items.length === 0) return res.status(400).json({ error: 'candidates array must not be empty' });
 
     const openingIds = [...new Set(items.map((i) => trimString(i.opening_id)).filter(Boolean))];
-    const openings = await JobOpening.find({ opening_id: trustedIn(openingIds) });
+    const openings = await JobOpening.find({ opening_id: trustedIn(openingIds) }).lean();
     const openingMap = new Map(openings.map((o) => [o.opening_id, o]));
 
+    const scopeCache = new Map();
     const scoredItems = [];
     for (const item of items.slice(0, 50)) {
-      const scope = await resolveTenantScope(req, item.tenant_id || req.user.tenant_id);
+      const requestedTenant = item.tenant_id || req.user.tenant_id;
+      let scope;
+      if (typeof requestedTenant === 'string') {
+        scope = scopeCache.get(requestedTenant);
+        if (!scope) {
+          scope = await resolveTenantScope(req, requestedTenant);
+          scopeCache.set(requestedTenant, scope);
+        }
+      } else {
+        scope = await resolveTenantScope(req, requestedTenant);
+      }
       if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant bulk write blocked (RLS)' });
 
       const opening = openingMap.get(trimString(item.opening_id)) || {};
@@ -868,6 +937,7 @@ app.post('/api/candidates/bulk', authenticateToken, requireRole('hr_recruiter', 
       message: `Ranked & ingested ${created.length} candidates (Top: ${created[0]?.full_name} at ${created[0]?.ats_score}% ATS).`,
       category: 'application'
     });
+    invalidateSummary();
 
     res.status(201).json({ success: true, count: created.length, data: created });
   } catch (err) {
@@ -878,25 +948,26 @@ app.post('/api/candidates/bulk', authenticateToken, requireRole('hr_recruiter', 
 app.get('/api/reports/candidate/:candidateId', authenticateToken, async (req, res) => {
   try {
     const cid = trimString(req.params.candidateId);
-    const candidate = await Candidate.findOne({ candidate_id: cid });
+    const candidate = await Candidate.findOne({ candidate_id: cid }).lean();
     if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
 
     if (!(await enforceCandidateAccess(req, candidate))) {
       return res.status(403).json({ error: 'Forbidden: cross-tenant or horizontal IDOR access blocked' });
     }
 
-    const [opening, evaluation, assessments, session, letter, cohort] = await Promise.all([
-      JobOpening.findOne({ opening_id: candidate.opening_id }),
-      Evaluation.findOne({ candidate_id: cid }),
-      AssessmentSubmission.find({ candidate_id: cid }).sort({ createdAt: -1 }),
-      InterviewSession.findOne({ candidate_id: cid }).sort({ createdAt: -1 }),
-      OfficialLetter.findOne({ candidate_id: cid }),
-      Candidate.find({ tenant_id: candidate.tenant_id }).select('candidate_id ats_score')
+    const candidateAts = Number(candidate.ats_score) || 0;
+    const [opening, evaluation, assessments, session, letter, totalCohortCount, belowOrEqualCount] = await Promise.all([
+      JobOpening.findOne({ opening_id: candidate.opening_id }).lean(),
+      Evaluation.findOne({ candidate_id: cid }).lean(),
+      AssessmentSubmission.find({ candidate_id: cid }).sort({ createdAt: -1 }).lean(),
+      InterviewSession.findOne({ candidate_id: cid }).sort({ createdAt: -1 }).lean(),
+      OfficialLetter.findOne({ candidate_id: cid }).lean(),
+      Candidate.countDocuments({ tenant_id: candidate.tenant_id }),
+      Candidate.countDocuments({ tenant_id: candidate.tenant_id, ats_score: mongoose.trusted({ $lte: candidateAts }) })
     ]);
 
-    const cohortSize = cohort.length || 1;
-    const belowOrEqual = cohort.filter((c) => (Number(c.ats_score) || 0) <= (Number(candidate.ats_score) || 0)).length;
-    const atsPercentile = Math.round((belowOrEqual / cohortSize) * 100);
+    const cohortSize = totalCohortCount || 1;
+    const atsPercentile = Math.round((belowOrEqualCount / cohortSize) * 100);
     const overallScore = evaluation
       ? Math.round((Number(candidate.ats_score) * 0.3 + Number(evaluation.composite_score) * 0.7) * 10) / 10
       : Number(candidate.ats_score) || 0;
@@ -995,6 +1066,7 @@ app.patch('/api/candidates/:id/status', authenticateToken, requireRole('hr_recru
       resource_id: candidate.candidate_id,
       details: { from: existing.status, to: status }
     });
+    invalidateSummary();
 
     res.json({ success: true, data: candidate });
   } catch (err) {
@@ -1013,14 +1085,10 @@ app.get('/api/evaluations', authenticateToken, async (req, res) => {
     if (req.query.candidate_id) filter.candidate_id = trimString(req.query.candidate_id);
 
     if (req.user.role === 'candidate') {
-      const ownCands = await Candidate.find({
-        tenant_id: req.user.tenant_id,
-        email: String(req.user.email).toLowerCase()
-      }).select('candidate_id');
-      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
+      filter.candidate_id = trustedIn(await getActorCandidateIds(req));
     }
 
-    const evaluations = await Evaluation.find(filter).sort({ createdAt: -1 });
+    const evaluations = await Evaluation.find(filter).sort({ createdAt: -1 }).lean();
     const data = req.user.role === 'candidate'
       ? evaluations.map((ev) => sanitizeEvaluationForCandidate(ev))
       : evaluations;
@@ -1200,6 +1268,7 @@ app.post('/api/evaluations', authenticateToken, async (req, res) => {
       message: `Evaluation ${evaluation.evaluation_id} saved (${verifiedScores.composite_score}% verified composite).`,
       category: 'evaluation'
     });
+    invalidateSummary();
 
     res.status(201).json({
       success: true,
@@ -1225,14 +1294,10 @@ app.get('/api/letters', authenticateToken, async (req, res) => {
     if (req.query.candidate_id) filter.candidate_id = trimString(req.query.candidate_id);
 
     if (req.user.role === 'candidate') {
-      const ownCands = await Candidate.find({
-        tenant_id: req.user.tenant_id,
-        email: String(req.user.email).toLowerCase()
-      }).select('candidate_id');
-      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
+      filter.candidate_id = trustedIn(await getActorCandidateIds(req));
     }
 
-    const letters = await OfficialLetter.find(filter).sort({ createdAt: -1 });
+    const letters = await OfficialLetter.find(filter).sort({ createdAt: -1 }).lean();
     res.json({ success: true, count: letters.length, data: letters });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -1321,6 +1386,7 @@ app.post('/api/letters', authenticateToken, requireRole('hr_recruiter', 'admin')
       message: `${letter.letter_type === 'appointment_order' ? 'Appointment Order' : 'Offer Letter'} (${letter.letter_id}) sealed for ${letter.candidate_name}`,
       category: 'letter'
     });
+    invalidateSummary();
 
     res.status(201).json({ success: true, data: letter });
   } catch (err) {
@@ -1339,14 +1405,10 @@ app.get('/api/assessments', authenticateToken, async (req, res) => {
     if (req.query.candidate_id) filter.candidate_id = trimString(req.query.candidate_id);
 
     if (req.user.role === 'candidate') {
-      const ownCands = await Candidate.find({
-        tenant_id: req.user.tenant_id,
-        email: String(req.user.email).toLowerCase()
-      }).select('candidate_id');
-      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
+      filter.candidate_id = trustedIn(await getActorCandidateIds(req));
     }
 
-    const submissions = await AssessmentSubmission.find(filter).sort({ createdAt: -1 });
+    const submissions = await AssessmentSubmission.find(filter).sort({ createdAt: -1 }).lean();
     res.json({ success: true, count: submissions.length, data: submissions });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -1369,6 +1431,7 @@ app.post('/api/assessments', authenticateToken, async (req, res) => {
       submission_id: trimString(req.body?.submission_id) || `SUB-${nextUniqueTimestamp().slice(-6)}`
     };
     const submission = await AssessmentSubmission.create(payload);
+    invalidateSummary();
     res.status(201).json({ success: true, data: submission });
   } catch (err) {
     sendSafeError(res, 400, err);
@@ -1386,14 +1449,10 @@ app.get('/api/sessions', authenticateToken, async (req, res) => {
     if (req.query.status) filter.status = trimString(req.query.status);
 
     if (req.user.role === 'candidate') {
-      const ownCands = await Candidate.find({
-        tenant_id: req.user.tenant_id,
-        email: String(req.user.email).toLowerCase()
-      }).select('candidate_id');
-      filter.candidate_id = trustedIn(ownCands.map((c) => c.candidate_id));
+      filter.candidate_id = trustedIn(await getActorCandidateIds(req));
     }
 
-    const sessions = await InterviewSession.find(filter).sort({ createdAt: -1 });
+    const sessions = await InterviewSession.find(filter).sort({ createdAt: -1 }).lean();
     res.json({ success: true, count: sessions.length, data: sessions });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -1416,6 +1475,7 @@ app.post('/api/sessions', authenticateToken, async (req, res) => {
       session_id: trimString(req.body?.session_id) || `SES-${nextUniqueTimestamp().slice(-6)}`
     };
     const session = await InterviewSession.create(payload);
+    invalidateSummary();
     res.status(201).json({ success: true, data: session });
   } catch (err) {
     sendSafeError(res, 400, err);
@@ -1458,7 +1518,7 @@ app.get('/api/notifications', authenticateToken, async (req, res) => {
     }
     if (req.query.unread_only === 'true') filter.is_read = false;
 
-    const notifications = await Notification.find(filter).sort({ createdAt: -1 }).limit(50);
+    const notifications = await Notification.find(filter).sort({ createdAt: -1 }).limit(50).lean();
     res.json({ success: true, count: notifications.length, data: notifications });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -1478,6 +1538,7 @@ app.patch('/api/notifications/:id/read', authenticateToken, async (req, res) => 
       { is_read: true },
       { new: true }
     );
+    invalidateSummary();
     res.json({ success: true, data: notification });
   } catch (err) {
     sendSafeError(res, 400, err);
@@ -1491,6 +1552,7 @@ app.post('/api/notifications/mark-all-read', authenticateToken, async (req, res)
 
     const filter = scope.tenant ? { tenant_id: trustedIn([scope.tenant, 'all']) } : {};
     const result = await Notification.updateMany({ ...filter, is_read: false }, { is_read: true });
+    invalidateSummary();
     res.json({ success: true, modified: result.modifiedCount });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -1503,7 +1565,7 @@ app.get('/api/audit-logs', authenticateToken, requireRole('hr_recruiter', 'admin
     if (!scope.allowed) return res.status(403).json({ error: 'Cross-tenant audit access blocked (RLS)' });
 
     const filter = scope.tenant ? { tenant_id: trustedIn([scope.tenant, 'all']) } : {};
-    const logs = await AuditLog.find(filter).sort({ createdAt: -1 }).limit(100);
+    const logs = await AuditLog.find(filter).sort({ createdAt: -1 }).limit(100).lean();
     res.json({ success: true, count: logs.length, data: logs });
   } catch (err) {
     sendSafeError(res, 500, err);
@@ -1519,6 +1581,16 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
     const tenantId = scope.tenant;
     const filter = tenantId ? { tenant_id: tenantId } : {};
     const isCandidateActor = req.user.role === 'candidate';
+    const summaryCacheKey = !isCandidateActor ? `summary:${tenantId || 'all'}:${req.user.role}` : null;
+
+    if (summaryCacheKey) {
+      const cachedSummary = responseCache.get(summaryCacheKey);
+      res.setHeader('Cache-Control', 'private, max-age=10');
+      if (cachedSummary) {
+        res.setHeader('X-Cache', 'HIT');
+        return res.json(cachedSummary);
+      }
+    }
 
     let candFilter = filter;
     let recordFilter = filter;
@@ -1530,8 +1602,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
     if (isCandidateActor) {
       const normalizedEmail = String(req.user.email || '').toLowerCase();
       candFilter = { tenant_id: req.user.tenant_id, email: normalizedEmail };
-      const ownCandidates = await Candidate.find(candFilter).select('candidate_id');
-      const ownIds = ownCandidates.map((c) => c.candidate_id);
+      const ownIds = await getActorCandidateIds(req);
       recordFilter = { tenant_id: req.user.tenant_id, candidate_id: trustedIn(ownIds) };
       notifFilter = {
         tenant_id: trustedIn([req.user.tenant_id, 'all']),
@@ -1652,7 +1723,7 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
       if (bucket) bucket.letters += row.count;
     }
 
-    res.json({
+    const summaryPayload = {
       success: true,
       tenant_id: tenantId || 'all',
       data: {
@@ -1673,7 +1744,14 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
         notifications: { unread: unreadNotificationsCount },
         by_tenant: byTenant
       }
-    });
+    };
+    if (summaryCacheKey) {
+      responseCache.set(summaryCacheKey, summaryPayload, STAFF_SUMMARY_TTL_MS);
+      res.setHeader('X-Cache', 'MISS');
+    } else {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
+    res.json(summaryPayload);
   } catch (err) {
     sendSafeError(res, 500, err);
   }
@@ -1684,8 +1762,8 @@ app.delete('/api/admin/qa-artifacts', authenticateToken, requireRole('admin'), a
   try {
     const qaEmailRx = /@qa-(?:talentpulse|bp)\.test$/i;
     const qaIdRx = /^(?:JOB|CAND)-QA-/i;
-    const qaCands = await Candidate.find({ $or: [{ candidate_id: qaIdRx }, { email: qaEmailRx }] }).select('candidate_id');
-    const qaJobs = await JobOpening.find({ opening_id: qaIdRx }).select('opening_id');
+    const qaCands = await Candidate.find({ $or: [{ candidate_id: qaIdRx }, { email: qaEmailRx }] }).select('candidate_id').lean();
+    const qaJobs = await JobOpening.find({ opening_id: qaIdRx }).select('opening_id').lean();
     const candIds = qaCands.map((c) => c.candidate_id);
     const jobIds = qaJobs.map((j) => j.opening_id);
     const idPool = [...candIds, ...jobIds];
@@ -1702,6 +1780,7 @@ app.delete('/api/admin/qa-artifacts', authenticateToken, requireRole('admin'), a
       AuditLog.deleteMany({ resource_id: idPool.length ? trustedIn(idPool) : qaIdRx })
     ]);
     const deletedCount = results.reduce((sum, r) => sum + (r.deletedCount || 0), 0);
+    invalidateOpeningsAndSummary();
     res.json({ success: true, deletedCount });
   } catch (err) {
     sendSafeError(res, 500, err);
